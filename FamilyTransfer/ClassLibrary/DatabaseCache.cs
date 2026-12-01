@@ -23,60 +23,71 @@ namespace RevitToMySQL
             public string EquipOrder { get; set; }
 
         }
+        public string GetEquipmentDiagnostics()
+        {
+            if (_subEquipmentMap == null)
+                return "Справочник комплектаций не инициализирован.";
 
+            int total = 0;
+
+            foreach (var list in _subEquipmentMap.Values)
+            {
+                total += list.Count;
+            }
+            return
+                $"Пар «код + модификация»: {_subEquipmentMap.Count}; " +
+                $"записей комплектаций: {total}.";
+        }
         public static DatabaseCache LoadAllData()
         {
             var cache = new DatabaseCache();
 
             try
             {
-                string connectionString = ConnectionStringHelper.GetConnectionStringFromSecretJson("DBEDEQU");
-
+                string connectionString =ConnectionStringHelper.GetConnectionStringFromSecretJson("DBEDEQU");
                 using (var connection = new MySqlConnection(connectionString))
                 {
                     connection.Open();
-
-                    cache._funcGroupOrders = LoadSimpleDictionary(connection,
-                        "SELECT funcgroup_name, funcgroup_order FROM Equip_funcgroups");
-
-                    cache._funcTypeOrders = LoadSimpleDictionary(connection,
-                        "SELECT functype_name, functype_order FROM Equip_functypes");
-
+                    cache._funcGroupOrders = LoadSimpleDictionary(connection, "SELECT funcgroup_name, funcgroup_order FROM Equip_funcgroups");
+                    cache._funcTypeOrders = LoadSimpleDictionary(connection, "SELECT functype_name, functype_order FROM Equip_functypes");
                     cache._subEquipmentMap = LoadSubEquipment(connection);
                 }
 
-                string sortingConnection = ConnectionStringHelper.GetConnectionStringFromSecretJson("DBEDCLC");
+                string sortingConnection =ConnectionStringHelper.GetConnectionStringFromSecretJson("DBEDCLC");
 
                 using (var connection = new MySqlConnection(sortingConnection))
                 {
                     connection.Open();
-
-                    cache._sortingCodesOV1 = LoadDictionaryWithSplitting(connection,
-                        "SELECT family_system_name, sorting_code FROM default_register_OV1");
-
-                    cache._sortingCodesOV2 = LoadDictionaryWithSplitting(connection,
-                        "SELECT family_system_name, sorting_code FROM default_register_OV2");
+                    cache._sortingCodesOV1 = LoadDictionaryWithSplitting(connection,"SELECT family_system_name, sorting_code FROM default_register_OV1");
+                    cache._sortingCodesOV2 = LoadDictionaryWithSplitting(connection,"SELECT family_system_name, sorting_code FROM default_register_OV2");
                 }
+
+                // временная диагностика загрузки комплектаций
+                int equipmentCount = 0;
+
+                foreach (var equipmentList in cache._subEquipmentMap.Values)
+                {
+                    equipmentCount += equipmentList.Count;
+                }
+
+                Autodesk.Revit.UI.TaskDialog.Show(
+                    "Проверка комплектаций",
+                    "Источник: DBEDEQU / Equip_subequipment_pipes\n\n" +
+                    "Загружено пар «код изделия + модификация»: " +
+                    cache._subEquipmentMap.Count +
+                    "\nВсего записей комплектаций в справочнике: " +
+                    equipmentCount);
+
+                return cache;
             }
             catch (Exception ex)
             {
-
-                System.Diagnostics.Debug.WriteLine($"Ошибка загрузки DatabaseCache: {ex.Message}");
-                cache._funcGroupOrders = new Dictionary<string, int>();
-                cache._funcTypeOrders = new Dictionary<string, int>();
-                cache._sortingCodesOV1 = new Dictionary<string, int>();
-                cache._sortingCodesOV2 = new Dictionary<string, int>();
-                cache._subEquipmentMap = new Dictionary<(string, string), List<SubEquipment>>();
+                throw new InvalidOperationException("Ошибка загрузки справочников:\n" + ex.ToString(), ex);
             }
-
-            return cache;
         }
-
-
         private static Dictionary<string, int> LoadSimpleDictionary(MySqlConnection connection, string query)
         {
             var dict = new Dictionary<string, int>();
-
             try
             {
                 using (var cmd = new MySqlCommand(query, connection))
@@ -101,15 +112,11 @@ namespace RevitToMySQL
             {
                 System.Diagnostics.Debug.WriteLine($"Ошибка загрузки простого словаря: {ex.Message}");
             }
-
             return dict;
         }
-
-         
         private static Dictionary<string, int> LoadDictionaryWithSplitting(MySqlConnection connection, string query)
         {
             var dict = new Dictionary<string, int>();
-
             try
             {
                 using (var cmd = new MySqlCommand(query, connection))
@@ -125,7 +132,6 @@ namespace RevitToMySQL
 
                             if (rawValue.Contains(","))
                             {
-
                                 string[] systems = rawValue.Split(new[] { ", ", "," }, StringSplitOptions.RemoveEmptyEntries);
 
                                 foreach (string system in systems)
@@ -152,13 +158,11 @@ namespace RevitToMySQL
             {
                 System.Diagnostics.Debug.WriteLine($"Ошибка загрузки словаря с разбивкой: {ex.Message}");
             }
-
             return dict;
         }
         private static Dictionary<(string, string), List<SubEquipment>> LoadSubEquipment(MySqlConnection connection)
         {
-            var map = new Dictionary<(string, string), List<SubEquipment>>(); 
-
+            var map = new Dictionary<(string, string), List<SubEquipment>>();
             try
             {
                 string query = @"SELECT subeq_pipes_prnt_ucode, subeq_pipes_prnt_modification,
@@ -173,15 +177,12 @@ namespace RevitToMySQL
                     while (reader.Read())
                     {
                         if (reader.IsDBNull(0) || reader.IsDBNull(1)) continue;
-
                         var key = (reader.GetString(0), reader.GetString(1));
-
                         if (!map.TryGetValue(key, out var subEquipmentList))
                         {
                             subEquipmentList = new List<SubEquipment>();
                             map[key] = subEquipmentList;
                         }
-
                         var subEq = new SubEquipment
                         {
                             Ucode = reader.IsDBNull(2) ? "" : reader.GetString(2),
@@ -192,14 +193,13 @@ namespace RevitToMySQL
                             TriggerInstruction = reader.IsDBNull(7) ? null : reader.GetString(7),
                             EquipOrder = reader.IsDBNull(8) ? "0" : reader.GetInt64(8).ToString()
                         };
-
                         subEquipmentList.Add(subEq);
                     }
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"Ошибка загрузки подоборудования: {ex.Message}");
+                throw new InvalidOperationException("Не удалось загрузить комплектации из " + "DBEDEQU / Equip_subequipment_pipes.", ex);
             }
             return map;
         }
@@ -211,7 +211,7 @@ namespace RevitToMySQL
             return _funcGroupOrders.TryGetValue(groupName, out var val) ? val : (int?)null;
         }
         public int? GetFuncTypeOrder(string typeName)
-        {
+        { 
             if (string.IsNullOrEmpty(typeName) || _funcTypeOrders == null)
                 return null;
 

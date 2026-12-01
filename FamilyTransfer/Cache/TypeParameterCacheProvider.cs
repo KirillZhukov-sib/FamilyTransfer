@@ -8,12 +8,10 @@ namespace RevitToMySQL.Caching
     {
         private readonly Document _document;
         private readonly Dictionary<ElementId, IParameterCache> _cache = new Dictionary<ElementId, IParameterCache>();
-
-        public TypeParameterCacheProvider(Document document)
+        public TypeParameterCacheProvider(Document document) 
         {
-            _document = document;
+            _document = document; 
         }
-
         public IParameterCache Get(Element element)
         {
             if (element == null)
@@ -43,7 +41,6 @@ namespace RevitToMySQL.Caching
 
             return cache;
         }
-
         public void Clear()
         {
             _cache.Clear();

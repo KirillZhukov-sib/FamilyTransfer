@@ -129,6 +129,9 @@
     <Reference Include="MySql.Data, Version=9.4.0.0, Culture=neutral, PublicKeyToken=c5687fc88969c44d, processorArchitecture=MSIL">
       <HintPath>..\packages\MySql.Data.9.4.0\lib\net462\MySql.Data.dll</HintPath>
     </Reference>
+    <Reference Include="Newtonsoft.Json, Version=14.0.0.0, Culture=neutral, PublicKeyToken=30ad4fe6b2a6aeed, processorArchitecture=MSIL">
+      <HintPath>..\packages\Newtonsoft.Json.14.0.1-beta2\lib\net45\Newtonsoft.Json.dll</HintPath>
+    </Reference>
     <Reference Include="OfficeOpenXml.Core.ExcelPackage, Version=1.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <HintPath>..\packages\OfficeOpenXml.Core.ExcelPackage.1.0.0\lib\net46\OfficeOpenXml.Core.ExcelPackage.dll</HintPath>
     </Reference>
@@ -242,13 +245,18 @@
     <Compile Include="Cache\ParameterCache.cs" />
     <Compile Include="Cache\ParameterResolver.cs" />
     <Compile Include="Cache\TypeParameterCacheProvider.cs" />
+    <Compile Include="ClassLibrary\BlockResolver.cs" />
+    <Compile Include="ClassLibrary\EquipTest.cs" />
+    <Compile Include="ClassLibrary\ExportExternalEventHandler.cs" />
     <Compile Include="ClassLibrary\ExportKeyHelper.cs" />
+    <Compile Include="ClassLibrary\ExportSettings.cs" />
     <Compile Include="ClassLibrary\FindingLevels.cs" />
     <Compile Include="ClassLibrary\HashHelper.cs" />
     <Compile Include="ClassLibrary\IncrementalExporter.cs" />
     <Compile Include="ClassLibrary\LevelDetector.cs" />
+    <Compile Include="ClassLibrary\NewFolder1\Class1.cs" />
     <Compile Include="ClassLibrary\SectionCache.cs" />
-    <Compile Include="ClassLibrary\MySqlExporter.cs" />
+    <Compile Include="Unused\MySqlExporter.cs" />
     <Compile Include="ClassLibrary\ConnectionStringHelper.cs" />
     <Compile Include="ClassLibrary\FamilyInfo.cs" />
     <Compile Include="Unused\ElementCollectorHelper.cs" />
@@ -257,7 +265,7 @@
     <Compile Include="Command.cs" />
     <Compile Include="ClassLibrary\EquipmentDetector.cs" />
     <Compile Include="ClassLibrary\DatabaseCache.cs" />
-    <Compile Include="Models\SectionItem.cs" />
+    <Compile Include="ClassLibrary\SectionItem.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="ViewModels\ExportViewModel.cs" />
     <Compile Include="Views\ExportWindow.xaml.cs">
@@ -282,7 +290,7 @@
     </Page>
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="ClassLibrary\NewFolder1\" />
+    <Folder Include="Models\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <Import Project="..\packages\Microsoft.Data.SqlClient.SNI.6.0.2\build\net462\Microsoft.Data.SqlClient.SNI.targets" Condition="Exists('..\packages\Microsoft.Data.SqlClient.SNI.6.0.2\build\net462\Microsoft.Data.SqlClient.SNI.targets')" />

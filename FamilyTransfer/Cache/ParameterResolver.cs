@@ -17,7 +17,6 @@ namespace FamilyTransfer.Caching
             _instance = instance;
             _type = type;
         }
-
         public string GetString(string parameterName)
         {
             string value = _instance.GetString(parameterName);
@@ -26,8 +25,6 @@ namespace FamilyTransfer.Caching
 
             return _type.GetString(parameterName);
         }
-
-
         public double? GetDouble(string parameterName)
         {
             double? value = _instance.GetDouble(parameterName);
@@ -36,7 +33,6 @@ namespace FamilyTransfer.Caching
 
             return _type.GetDouble(parameterName);
         }
-
         public int? GetInt(string parameterName)
         {
             int? value = _instance.GetInt(parameterName);

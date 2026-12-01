@@ -16,9 +16,7 @@ namespace VentilationEquipmentParser
             _doc = doc;
             _levels = CollectAllLevels(doc);
         }
-
-
-        /// Собирает все уровни в документе        
+        // Собирает все уровни в документе        
         private Dictionary<string, Level> CollectAllLevels(Document doc)
         {
             return new FilteredElementCollector(doc)
@@ -26,9 +24,7 @@ namespace VentilationEquipmentParser
                 .Cast<Level>()
                 .ToDictionary(l => l.Name, l => l);
         }
-
-        /// Находит область с максимальной плотностью элементов между двумя уровнями
-
+        // Находит область с максимальной плотностью элементов между двумя уровнями
         public DensityResult FindDensestArea(string levelName1, string levelName2,
                                             double gridSize = 1.0,
                                             BuiltInCategory category = BuiltInCategory.OST_MechanicalEquipment)
@@ -77,7 +73,7 @@ namespace VentilationEquipmentParser
             };
         }
 
-        /// Проверяет, находится ли элемент между двумя уровнями по Z
+        // Проверяет, находится ли элемент между двумя уровнями по Z
         private bool IsElementBetweenLevels(Element element, double zMin, double zMax)
         {
             BoundingBoxXYZ bbox = element.get_BoundingBox(null);
@@ -90,7 +86,7 @@ namespace VentilationEquipmentParser
             double centerZ = (elementZMin + elementZMax) / 2;
             return centerZ >= zMin && centerZ <= zMax;
         }
-        /// Получает общий габаритный контейнер для всех элементов
+        // Получает общий габаритный контейнер для всех элементов
         private BoundingBoxXYZ GetOverallBoundingBox(List<Element> elements)
         {
             var bbox = new BoundingBoxXYZ();
@@ -118,7 +114,7 @@ namespace VentilationEquipmentParser
 
             return bbox;
         }
-        /// Анализирует плотность элементов по сетке
+        // Анализирует плотность элементов по сетке
         private List<GridCell> AnalyzeGridDensity(List<Element> elements,
                                                   BoundingBoxXYZ overallBBox,
                                                   double gridSize)
@@ -155,7 +151,6 @@ namespace VentilationEquipmentParser
                         Row = j,
                         Column = i
                     };
-
                     // Подсчитываем элементы в ячейке
                     foreach (var element in elements)
                     {
@@ -168,15 +163,13 @@ namespace VentilationEquipmentParser
                             cell.ElementCount++;
                             cell.Elements.Add(element);
                         }
-                    }
-
+                    }                        
                     gridCells.Add(cell);
                 }
             }
-
             return gridCells;                                                                                                                                                                                                                                      
         }
-        /// Проверяет, находится ли элемент в ячейке
+        // Проверяет находится ли элемент в ячейке
         private bool IsElementInCell(BoundingBoxXYZ elementBBox, GridCell cell)
         {
             // Проверяем пересечение габаритных контейнеров
@@ -187,7 +180,7 @@ namespace VentilationEquipmentParser
                    elementCenterY >= cell.YMin && elementCenterY <= cell.YMax;
         }
     }
-    /// Класс для хранения ячейки сетки
+    // Класс для хранения ячейки сетки
     public class GridCell
     {
         public double XMin { get; set; }
@@ -200,10 +193,9 @@ namespace VentilationEquipmentParser
         public int Column { get; set; }
         public int ElementCount { get; set; } = 0;
         public List<Element> Elements { get; set; } = new List<Element>();
-
         public XYZ Center => new XYZ(CenterX, CenterY, 0);
     }
-    /// Класс для хранения результатов анализа
+    // Класс для хранения результатов анализа
     public class DensityResult
     {
         public int TotalElements { get; set; }

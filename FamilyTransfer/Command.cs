@@ -18,50 +18,62 @@
 В инструкции указать об обязательности подгрузки КФ
 */
 
+using System;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
-using FamilyTransfer.Cache;
+using FamilyTransfer;
 using FamilyTransfer.ViewModels;
 using FamilyTransfer.Views;
-using Microsoft.Identity.Client;
-using RevitToMySQL.Caching;
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
-using System.Linq;
-using System.Windows;
 
 namespace RevitToMySQL
 {
-    [Autodesk.Revit.Attributes.Transaction(Autodesk.Revit.Attributes.TransactionMode.Manual)]
+    [Autodesk.Revit.Attributes.Transaction(
+        Autodesk.Revit.Attributes.TransactionMode.Manual)]
     public class ExportDuctsToMySQL : IExternalCommand
     {
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        public Result Execute(
+            ExternalCommandData commandData,
+            ref string message,
+            ElementSet elements)
         {
-            UIDocument uiDoc = commandData.Application.ActiveUIDocument;
-
-            if (uiDoc == null)
-            {
-                TaskDialog.Show("Ошибка", "Откройте проект Revit");
-                return Result.Failed;
-            }
-
             try
             {
-                var viewModel = new ExportViewModel(uiDoc);
-                var window = new ExportWindow
+                App.CurrentUIApp =
+                    commandData.Application;
+
+                UIDocument uiDocument =
+                    commandData.Application.ActiveUIDocument;
+
+                if (uiDocument == null ||
+                    uiDocument.Document == null)
                 {
-                    DataContext = viewModel
-                };
+                    TaskDialog.Show(
+                        "Ошибка",
+                        "Откройте проект Revit");
+
+                    return Result.Failed;
+                }
+
+                ExportViewModel viewModel =
+                    new ExportViewModel(uiDocument)
+                    {
+                        ShouldStartImmediately = false
+                    };
+
+                ExportWindow window = new ExportWindow { DataContext = viewModel };
 
                 window.ShowDialog();
+
                 return Result.Succeeded;
             }
             catch (Exception ex)
             {
-                message = ex.Message;
-                TaskDialog.Show("Ошибка", ex.Message);
+                message = ex.ToString();
+
+                TaskDialog.Show(
+                    "Ошибка экспорта",
+                    ex.Message);
+
                 return Result.Failed;
             }
         }

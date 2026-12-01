@@ -47,13 +47,11 @@ namespace RevitToMySQL
                 {
                     var e = batch[i];
                     string suffix = $"_{i}";
-
                     command.Parameters.AddWithValue($"@familyname{suffix}", e.FamilyName ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue($"@ucode{suffix}", e.Ucode ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue($"@funcgroup{suffix}", e.FuncGroup ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue($"@functypes{suffix}", e.FuncTypes ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue($"@modification{suffix}", e.Modification ?? (object)DBNull.Value);
-
                     if (tableName == "OV1")
                     {
                         command.Parameters.AddWithValue($"@workpressure{suffix}", e.WorkPressure ?? (object)DBNull.Value);
@@ -62,7 +60,6 @@ namespace RevitToMySQL
                     {
                         command.Parameters.AddWithValue($"@ductei{suffix}", e.DuctEI ?? (object)DBNull.Value);
                     }
-
                     command.Parameters.AddWithValue($"@order{suffix}", e.Order ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue($"@size{suffix}", e.Size ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue($"@systemname{suffix}", e.SystemName ?? (object)DBNull.Value);
@@ -71,14 +68,8 @@ namespace RevitToMySQL
                     command.Parameters.AddWithValue($"@part{suffix}", e.Part ?? (object)DBNull.Value);
                     command.Parameters.AddWithValue($"@id{suffix}", e.ID);
                     command.Parameters.AddWithValue($"@sorting{suffix}", e.SortingCode);
-                    command.Parameters.AddWithValue($"@wipcode{suffix}", e.WipCode ?? (object)DBNull.Value);
-
-                    // ❌ НЕ БЫЛО! Эти параметры добавили позже:
-                    // command.Parameters.AddWithValue($"@hash{suffix}", ComputeHash(e));
-                    // command.Parameters.AddWithValue($"@lastmodified_{suffix}", DateTime.Now);
-                    // command.Parameters.AddWithValue($"@lastmodifiedby_{suffix}", Environment.UserName);
+                    command.Parameters.AddWithValue($"@wipcode{suffix}", e.WipCode ?? (object)DBNull.Value);                    
                 }
-
                 command.ExecuteNonQuery();
             }
         }

@@ -72,7 +72,7 @@ namespace RevitToMySQL
                     string section = civil.LookupParameter(ParametersInfo.Section)?.AsString() ?? "-";
                     string part = civil.LookupParameter(ParametersInfo.Part)?.AsString() ?? "-";
                     BoundingBoxXYZ bounds = civil.get_BoundingBox(null);
-
+                     
                     
                     if (bounds != null)
                     {
@@ -91,13 +91,12 @@ namespace RevitToMySQL
                         });
                     }
                 }
-
                 if (parkingForm != null)
                 {
                     BoundingBoxXYZ parkBounds = parkingForm.get_BoundingBox(null);
                     if (parkBounds != null)
                     {
-                        double lengthX = (parkBounds.Max.X - parkBounds.Min.X) / civilForms.Count;
+                        double lengthX = (parkBounds.Max.X - parkBounds.Min.X) / civilForms.C ount;
 
                         for (int i = 0; i < civilForms.Count; i++)
                         {
@@ -106,6 +105,7 @@ namespace RevitToMySQL
                                 Min = new XYZ(parkBounds.Min.X + lengthX * i, parkBounds.Min.Y, parkBounds.Min.Z),
                                 Max = new XYZ(parkBounds.Min.X + lengthX * (i + 1), parkBounds.Max.Y, parkBounds.Max.Z)
                             };
+
 
                             string section = civilForms[i].LookupParameter(ParametersInfo.Section)?.AsString() ?? "-";
                             string part = civilForms[i].LookupParameter(ParametersInfo.Part)?.AsString() ?? "-";
@@ -127,7 +127,6 @@ namespace RevitToMySQL
                                 });
                             }
                         }
-
                         _parkingDefault = (
                             parkingForm.LookupParameter(ParametersInfo.Section)?.AsString() ?? "-",
                             parkingForm.LookupParameter(ParametersInfo.Part)?.AsString() ?? "-"
@@ -140,7 +139,6 @@ namespace RevitToMySQL
                 System.Diagnostics.Debug.WriteLine($"Ошибка инициализации SectionCache: {ex.Message}");
             }
         }
-
         // ========== ДОБАВЛЯЕМ МЕТОД GetAllSections ==========
         public List<SectionItem> GetAllSections()
         {
@@ -150,7 +148,7 @@ namespace RevitToMySQL
         public (string section, string part) GetSectionAndPartForElement(Element element)
         {
             if (element == null) return ("-", "-");
-
+            
             try
             {
                 BoundingBoxXYZ elemBounds = element.get_BoundingBox(null);
@@ -172,7 +170,6 @@ namespace RevitToMySQL
 
             return ("-", "-");
         }
-
         private static bool Intersects(BoundingBoxXYZ b1, BoundingBoxXYZ b2)
         {
             if (b1 == null || b2 == null) return false;
@@ -188,7 +185,7 @@ namespace RevitToMySQL
 
             Parameter param = elem.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM);
             if (param == null || !param.HasValue) return false;
-
+             
             string value = param.AsString() ?? "";
             return Regex.IsMatch(value, @"^[TТ](14|24|15|25)$") || Regex.IsMatch(value, @"[аАaA]");
         }

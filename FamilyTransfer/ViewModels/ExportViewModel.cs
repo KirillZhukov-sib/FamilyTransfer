@@ -1,5 +1,6 @@
 ﻿using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using FamilyTransfer;
 using FamilyTransfer.Cache;
 using RevitToMySQL;
 using RevitToMySQL.Caching;
@@ -27,9 +28,27 @@ namespace FamilyTransfer.ViewModels
         private SectionCache _sectionCache;
         private readonly Regex _ovPattern;
 
-        // Свойства для привязки к UI
+        public bool AutoRunAfterSyncBinding
+        {
+            get
+            {
+                return ExportSettings.AutoRunAfterSync;
+            }
+            set
+            {
+                if (ExportSettings.AutoRunAfterSync == value)
+                    return;
+
+                ExportSettings.SetAutoRunAfterSync(value);
+
+                OnPropertyChanged(
+                    nameof(AutoRunAfterSyncBinding));
+            }
+        }        
+        public bool ShouldStartImmediately { get; set; } = false;        
+        // Свойства для привязки к UI        
         private string _documentTitle;
-        private string _databaseName = "testovk";
+        private string _databaseName = "DBED";
         private string _statusMessage = "Готов к работе";
         private string _progressDetail = "Ожидание начала экспорта...";
         private string _speedInfo = "";
@@ -304,7 +323,7 @@ namespace FamilyTransfer.ViewModels
             }
             catch (Exception ex)
             {
-                LogMessage($"❌ ОШИБКА загрузки секций: {ex.Message}");
+                LogMessage($" ОШИБКА загрузки секций: {ex.Message}");
             }
         }
 
@@ -456,79 +475,143 @@ namespace FamilyTransfer.ViewModels
 
         private async Task StartExportAsync()
         {
-            if (_isExporting) return;
+            if (_isExporting)
+                return;
 
             _isExporting = true;
-            _cancellationTokenSource = new CancellationTokenSource();
+            _cancellationTokenSource =
+                new CancellationTokenSource();
 
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
 
             LogMessage("========== НАЧАЛО ЭКСПОРТА ==========");
             LogMessage($"База данных: {DatabaseName}");
-            LogMessage($"Включая связанные модели: {IncludeLinkedModels}");
-            LogMessage($"Выбранные категории:");
-            LogMessage($"  Трубы: PipeAccessory={IncludePipeAccessory}, PipeFitting={IncludePipeFitting}, PlumbingFixtures={IncludePlumbingFixtures}, PipeCurves={IncludePipeCurves}, PipeInsulations={IncludePipeInsulations}");
-            LogMessage($"  Воздуховоды: DuctCurves={IncludeDuctCurves}, MechanicalEquipment={IncludeMechanicalEquipment}, DuctTerminal={IncludeDuctTerminal}, DuctAccessory={IncludeDuctAccessory}, DuctInsulations={IncludeDuctInsulations}, DuctFitting={IncludeDuctFitting}");
+            LogMessage(
+                $"Включая связанные модели: {IncludeLinkedModels}");
+
+            LogMessage("Выбранные категории:");
+            LogMessage(
+                $"Трубы: " +
+                $"PipeAccessory={IncludePipeAccessory}, " +
+                $"PipeFitting={IncludePipeFitting}, " +
+                $"PlumbingFixtures={IncludePlumbingFixtures}, " +
+                $"PipeCurves={IncludePipeCurves}, " +
+                $"PipeInsulations={IncludePipeInsulations}");
+
+            LogMessage(
+                $"Воздуховоды: " +
+                $"DuctCurves={IncludeDuctCurves}, " +
+                $"MechanicalEquipment={IncludeMechanicalEquipment}, " +
+                $"DuctTerminal={IncludeDuctTerminal}, " +
+                $"DuctAccessory={IncludeDuctAccessory}, " +
+                $"DuctInsulations={IncludeDuctInsulations}, " +
+                $"DuctFitting={IncludeDuctFitting}");
 
             StatusMessage = "Экспорт в процессе...";
+            ProgressDetail = "Подготовка данных...";
             IsIndeterminate = true;
             ProgressValue = 0;
             ProgressText = "0%";
 
-            var stopwatchTotal = Stopwatch.StartNew();
+            Stopwatch stopwatchTotal =
+                Stopwatch.StartNew();
+
+            bool wasCancelled = false;
+            bool exportSucceeded = false;
 
             try
             {
                 await Task.Run(() => ExportData(_cancellationTokenSource.Token), _cancellationTokenSource.Token);
+
+                exportSucceeded = true;
+
                 stopwatchTotal.Stop();
-                LogMessage($"Общее время экспорта: {stopwatchTotal.Elapsed.TotalSeconds:F2} сек");
+
+                LogMessage(
+                    $"Общее время экспорта: " +
+                    $"{stopwatchTotal.Elapsed.TotalSeconds:F2} сек");
+
+                StatusMessage = "Экспорт завершён";
+                ProgressDetail = "Экспорт успешно завершён";
+                ProgressText = "100%";
+
+                LogMessage(
+                    "========== ЭКСПОРТ ЗАВЕРШЕН ==========");
             }
             catch (OperationCanceledException)
             {
-                stopwatchTotal.Stop();
-                LogMessage("Экспорт прерван пользователем");
-                StatusMessage = "Экспорт прерван";
+                wasCancelled = true;
 
-                if (Application.Current?.Dispatcher != null)
+                stopwatchTotal.Stop();
+
+                LogMessage(
+                    "Экспорт прерван пользователем");
+
+                StatusMessage = "Экспорт прерван";
+                ProgressDetail = "Операция отменена";
+
+                if (Application.Current != null &&
+                    Application.Current.Dispatcher != null)
                 {
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
-                    {
-                        MessageBox.Show("Экспорт был прерван пользователем", "Информация",
-                                       MessageBoxButton.OK, MessageBoxImage.Information);
-                    });
+                    await Application.Current.Dispatcher
+                        .InvokeAsync(() =>
+                        {
+                            MessageBox.Show(
+                                "Экспорт был прерван пользователем",
+                                "Информация",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information);
+                        });
                 }
             }
             catch (Exception ex)
             {
                 stopwatchTotal.Stop();
-                LogMessage($"ОШИБКА: {ex.Message}");
-                StatusMessage = "Ошибка экспорта";
 
-                if (Application.Current?.Dispatcher != null)
+                LogMessage(
+                    "ОШИБКА ЭКСПОРТА: " + ex);
+
+                StatusMessage = "Ошибка экспорта";
+                ProgressDetail = ex.Message;
+
+                if (Application.Current != null &&
+                    Application.Current.Dispatcher != null)
                 {
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
-                    {
-                        MessageBox.Show($"Ошибка при экспорте:\n{ex.Message}", "Ошибка",
-                                       MessageBoxButton.OK, MessageBoxImage.Error);
-                    });
+                    await Application.Current.Dispatcher
+                        .InvokeAsync(() =>
+                        {
+                            MessageBox.Show(
+                                "Ошибка при экспорте:\n\n" + ex.Message,
+                                "Ошибка",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Error);
+                        });
                 }
             }
             finally
             {
-                _isExporting = false;
                 IsIndeterminate = false;
-                _cancellationTokenSource?.Dispose();
-                _cancellationTokenSource = null;
+
+                if (!wasCancelled && exportSucceeded)
+                {
+                    ProgressValue = ProgressMaximum;
+                    ProgressText = "100%";
+                }
+
+                _isExporting = false;
+
+                if (_cancellationTokenSource != null)
+                {
+                    _cancellationTokenSource.Dispose();
+                    _cancellationTokenSource = null;
+                }
 
                 OnPropertyChanged(nameof(CanStart));
                 OnPropertyChanged(nameof(CanStop));
 
-                if (_cancellationTokenSource?.IsCancellationRequested != true)
-                {
-                    StatusMessage = "Экспорт завершен";
-                    LogMessage("========== ЭКСПОРТ ЗАВЕРШЕН ==========");
-                }
+                // Разрешаем следующий автоматический экспорт
+                App.ExportFinished();
             }
         }
 
@@ -563,21 +646,35 @@ namespace FamilyTransfer.ViewModels
                 LogMessage($"WipCode: {wipCode}");
 
                 // ========== 3. ИНИЦИАЛИЗАЦИЯ КЭШЕЙ ==========
+                //инициализировали кэш типов в прокет 
                 var typeCaches = new Dictionary<Document, ITypeParameterCacheProvider>();
                 foreach (var doc in allDocs)
                 {
                     typeCaches[doc] = new TypeParameterCacheProvider(doc);
                     LogMessage($"  Кэш типов для: {doc.Title}");
                 }
-
+                //инициализация кэша секций
                 if (_sectionCache == null)
                 {
                     _sectionCache = new SectionCache(_doc);
                 }
                 LogMessage($"Кэш секций создан");
+                LogMessage("ДИАГНОСТИКА КОМПЛЕКТАЦИЙ — версия 1");
 
+                var assembly = typeof(DatabaseCache).Assembly;
+
+                LogMessage("Загруженная DLL: " + assembly.Location);
+                LogMessage(
+                    "Идентификатор сборки: " +
+                    assembly.ManifestModule.ModuleVersionId);
+
+                //инициализация кэша параметров для комплектаций из MySQL
                 DatabaseCache dbCache = DatabaseCache.LoadAllData();
+
                 LogMessage("Кэш из БД загружен");
+                LogMessage(
+                    "Справочник комплектаций: " +
+                    dbCache.GetEquipmentDiagnostics());
 
                 // ========== 4. СБОР ЭЛЕМЕНТОВ ==========
                 UpdateProgress(20, "Сбор элементов...", "Поиск труб и воздуховодов");
@@ -601,11 +698,27 @@ namespace FamilyTransfer.ViewModels
 
                 if (allPipeElements.Count == 0 && allDuctElements.Count == 0)
                 {
-                    LogMessage("❌ Не найдено элементов для экспорта!");
+                    LogMessage(" Не найдено элементов для экспорта!");
                     UpdateProgress(100, "Нет элементов", "Нет элементов для экспорта");
                     return;
                 }
+                // ========== ИНИЦИАЛИЗАЦИЯ BLOCK RESOLVER ==========
+                var blockResolver = new BlockResolver();
+                try
+                {
+                    blockResolver.Load();
+                    LogMessage("BlockResolver загружен");
+                }
+                catch (Exception ex)
+                {
+                    LogMessage($"Ошибка загрузки BlockResolver: {ex.Message}");
+                }
 
+                string blockShortCode = BlockResolver.GetBlockShortCode(_doc.Title);
+                LogMessage($"BlockShortCode: {blockShortCode}");
+                string blockInternalGuid = blockResolver.GetBlockInternalGuid(blockShortCode);
+                LogMessage($"BlockInternalGuid: {blockInternalGuid}");
+                              
                 // ========== 5. ОБРАБОТКА ПАРАМЕТРОВ ==========
                 UpdateProgress(35, "Обработка параметров труб...", $"Обработка {allPipeElements.Count} трубных элементов");
                 cancellationToken.ThrowIfCancellationRequested();
@@ -621,7 +734,9 @@ namespace FamilyTransfer.ViewModels
                         dbCache,
                         _sectionCache,
                         typeCaches,
-                        wipCode);
+                        wipCode,
+                        blockResolver,
+                        blockShortCode);
                     LogMessage($"Обработано трубных элементов: {pipeData.Count}");
                 }
 
@@ -636,9 +751,11 @@ namespace FamilyTransfer.ViewModels
                         dbCache,
                         _sectionCache,
                         typeCaches,
-                        wipCode);
+                        wipCode,
+                        blockResolver,
+                        blockShortCode);
                     LogMessage($"Обработано вентиляционных элементов: {ductData.Count}");
-                }
+                }             
 
                 // ========== 6. КЭШ РОДИТЕЛЕЙ ==========
                 var pipeParentData = new Dictionary<string, FamilyInfo>();
@@ -654,7 +771,6 @@ namespace FamilyTransfer.ViewModels
                         pipeElementDocMap[e.Id.IntegerValue] = e.Document;
                     }
                 }
-
                 foreach (var e in allDuctElements)
                 {
                     if (!ductElementDocMap.ContainsKey(e.Id.IntegerValue))
@@ -662,7 +778,6 @@ namespace FamilyTransfer.ViewModels
                         ductElementDocMap[e.Id.IntegerValue] = e.Document;
                     }
                 }
-
                 foreach (var item in pipeData)
                 {
                     if (pipeElementDocMap.TryGetValue(item.ID, out var doc))
@@ -674,7 +789,6 @@ namespace FamilyTransfer.ViewModels
                         }
                     }
                 }
-
                 foreach (var item in ductData)
                 {
                     if (ductElementDocMap.TryGetValue(item.ID, out var doc))
@@ -686,7 +800,6 @@ namespace FamilyTransfer.ViewModels
                         }
                     }
                 }
-
                 // ========== 7. КОМПЛЕКТАЦИИ ==========
                 var pipeEquipment = new List<FamilyInfo>();
                 var ductEquipment = new List<FamilyInfo>();
@@ -695,7 +808,8 @@ namespace FamilyTransfer.ViewModels
                 {
                     UpdateProgress(65, "Получение комплектаций труб...", "Поиск оборудования для труб");
                     cancellationToken.ThrowIfCancellationRequested();
-                    pipeEquipment = EquipmentDetector.Equip(allPipeElements, _doc, dbCache, _sectionCache, pipeParentData, wipCode);
+                    pipeEquipment = EquipmentDetector.Equip(allPipeElements, _doc, dbCache, _sectionCache, pipeParentData, wipCode, LogMessage);
+                    //pipeEquipment = EquipmentDetector.Equip(allPipeElements, _doc, dbCache, _sectionCache, pipeParentData, wipCode, LogMessage);
                     LogMessage($"Комплектаций для труб: {pipeEquipment.Count}");
                 }
 
@@ -703,7 +817,8 @@ namespace FamilyTransfer.ViewModels
                 {
                     UpdateProgress(72, "Получение комплектаций воздуховодов...", "Поиск оборудования для воздуховодов");
                     cancellationToken.ThrowIfCancellationRequested();
-                    ductEquipment = EquipmentDetector.Equip(allDuctElements, _doc, dbCache, _sectionCache, ductParentData, wipCode);
+                    ductEquipment = EquipmentDetector.Equip(allDuctElements, _doc, dbCache, _sectionCache, ductParentData, wipCode, LogMessage);
+                    //ductEquipment = EquipmentDetector.Equip(allDuctElements, _doc, dbCache, _sectionCache, ductParentData, wipCode, LogMessage);
                     LogMessage($"Комплектаций для воздуховодов: {ductEquipment.Count}");
                 }
 
@@ -717,11 +832,7 @@ namespace FamilyTransfer.ViewModels
                                        .ThenBy(x => x.Order)
                                        .ToList();
                 }
-
-                // ======================================================
-                // 9. ЭКСПОРТ В MySQL
-                // ======================================================
-
+                // ========== 9. экспорт В mysql ==========
                 UpdateProgress(
                     85,
                     "Экспорт в MySQL...",
@@ -759,21 +870,13 @@ namespace FamilyTransfer.ViewModels
 
                 LogMessage($"  Обычные элементы: {pipeData?.Count ?? 0}");
 
-                LogMessage(
-                    $"  Комплектации: {pipeEquipment?.Count ?? 0}");
+                LogMessage($"  Комплектации: {pipeEquipment?.Count ?? 0}");
 
 
-                // Инкрементальный экспорт должен получать
-                // ПОЛНОЕ состояние таблицы
+                // Инкрементальный экспорт должен получать полное состояние таблицы
 
-                IncrementalExporter.ExportIncremental(
-                    ov1Data,
-                    "OV1",
-                    connectionString);
-
-                LogMessage(
-                    $"OV1 экспортирована успешно.");
-
+                IncrementalExporter.ExportIncremental(ov1Data, "OV1", connectionString);
+                LogMessage($"OV1 экспортирована успешно.");
 
                 // ======================================================
                 // OV2
@@ -791,28 +894,16 @@ namespace FamilyTransfer.ViewModels
                 {
                     ov2Data.AddRange(ductEquipment);
                 }
-
-
-                LogMessage(
-                    $"OV2 подготовлено записей: {ov2Data.Count}");
-
-                LogMessage(
-                    $"  Обычные элементы: {ductData?.Count ?? 0}");
-
-                LogMessage(
-                    $"  Комплектации: {ductEquipment?.Count ?? 0}");
-
+                LogMessage($"OV2 подготовлено записей: {ov2Data.Count}");
+                LogMessage($"  Обычные элементы: {ductData?.Count ?? 0}");
+                LogMessage($"  Комплектации: {ductEquipment?.Count ?? 0}");
 
                 // Инкрементальный экспорт должен получать
                 // ПОЛНОЕ состояние таблицы
 
-                IncrementalExporter.ExportIncremental(
-                    ov2Data,
-                    "OV2",
-                    connectionString);
+                IncrementalExporter.ExportIncremental(ov2Data, "OV2", connectionString);
 
-                LogMessage(
-                    $"OV2 экспортирована успешно.");
+                LogMessage($"OV2 экспортирована успешно.");
 
                 stopwatch.Stop();
 

@@ -237,10 +237,23 @@
             <!-- Настройки экспорта -->
             <GroupBox Grid.Row="3" Header="Настройки экспорта" Margin="0,0,0,5">
                 <Grid Margin="5">
-                    <CheckBox IsChecked="{Binding IncludeLinkedModels}" 
-                              Content="Экспортировать из связанных моделей"
-                              FontSize="12"
-                              Margin="5,5,0,5"/>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <CheckBox Grid.Row="0"
+                  IsChecked="{Binding IncludeLinkedModels}" 
+                  Content="Экспортировать из связанных моделей"
+                  FontSize="12"
+                  Margin="5,5,0,5"/>
+
+                    <CheckBox Grid.Row="1"
+                  IsChecked="{Binding AutoRunAfterSyncBinding, Mode=TwoWay}" 
+                  Content="Автозапуск после синхронизации с центральной моделью"
+                  FontSize="12"
+                  Margin="5,5,0,5"
+                  Foreground="#2C3E50"/>
                 </Grid>
             </GroupBox>
 

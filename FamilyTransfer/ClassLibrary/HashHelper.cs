@@ -28,7 +28,10 @@ namespace RevitToMySQL
                 item.ID.ToString(),
                 item.SortingCode.ToString(),
                 item.WipCode ?? "",
-                item.Level ?? ""
+                item.Level ?? "",
+                item.ProjectName ?? "",
+                item.BlockShortCode ?? "",
+                item.BlockInternalGuid ?? ""
             );
 
             using (SHA256 sha256 = SHA256.Create())

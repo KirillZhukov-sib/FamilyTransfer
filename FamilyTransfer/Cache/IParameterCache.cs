@@ -9,7 +9,6 @@ using Autodesk.Revit.DB;
 
 namespace FamilyTransfer.Cache
 {
-
     public interface IParameterCache
     {
         bool TryGet(string parameterName, out Parameter parameter);
@@ -17,7 +16,5 @@ namespace FamilyTransfer.Cache
         double? GetDouble(string parameterName);
         int? GetInt(string parameterName);
         bool HasValue(string parameterName);   
-    }
-
-    
+    }    
 }

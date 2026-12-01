@@ -43,8 +43,8 @@ namespace RevitToMySQL.Caching
             }
         }
         public bool TryGet(string parameterName, out Parameter parameter)
-        {
-            return _parameters.TryGetValue(parameterName, out parameter);
+        {            
+                return _parameters.TryGetValue(parameterName, out parameter);            
         }
         public string GetString(string parameterName)
         {

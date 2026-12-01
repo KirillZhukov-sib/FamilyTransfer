@@ -7,7 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-
+/*
 namespace FamilyTransfer.ClassLibrary
 {
     internal class FindingLevels
@@ -22,27 +22,48 @@ namespace FamilyTransfer.ClassLibrary
             public string Min { get; set; }
 
         }
-        //public Dictionary(string name1, Level) CollectAllLevels(Document doc)
-        //{
-        //    return new FilteredElementCollector(doc)
-        //        .OfClass(typeof(Level))
-        //        .Cast<Level>()
-        //        .ToDictionary(l => l.Name, l => l);
-        //}
 
-        public Dictionary<string, Level> CollectAllLevels(Document doc)
+        public class LevelBoundingBox
+        {
+            public string Name { get; set; }
+            public XYZ min { get; set; }
+            public XYZ max { get; set; }
+
+        }
+
+        // получаем уровни из КФ
+        public Dictionary<int, Level> CollectAllLevels(Document doc)
         {
             return new FilteredElementCollector(doc)
                 .OfClass(typeof(Level))
                 .Cast<Level>()
-                .ToDictionary(l => l.Name, l => l);
+                .OrderBy(x => x.Elevation)
+                .Select((level, index) => new { level, index })
+                .ToDictionary(x => x.index + 1, x => x.level);
         }
+        // получаем все формы 
+        public List<Element> CollectAllMass(Document doc)
+        {
+            return new FilteredElementCollector(doc)
+                .OfCategory(BuiltInCategory.OST_Mass)
+                 .WhereElementIsNotElementType()
+                 .ToList();
+        }
+        //создаем клетки
+        public Dictionary<int, LevelBoundingBox> CreateShells(string name, XYZ coordinates)
+        {
+            Dictionary<int, Level> alllevels = CollectAllLevels(doc);
+            List<Element> elements = CollectAllMass(doc);
 
-        //public Dictionary<string, LevelElements> CreateLevelBox(Document doc, SectionCache cc)
-        //{
-            
-            
-        //}
+            XYZ minn = 
+            LevelBoundingBox
+
+
+        }
+ 
+
+
+
 
         // --- ПОЛУЧИЛИ ВСЕ УРОВНИ ИЗ КФ/ИЗ СВЯЗАННОЙ МОДЕЛИ --- //
 
@@ -56,18 +77,6 @@ namespace FamilyTransfer.ClassLibrary
         // 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
     }
 
 
@@ -75,3 +84,4 @@ namespace FamilyTransfer.ClassLibrary
 
 
 }
+*/

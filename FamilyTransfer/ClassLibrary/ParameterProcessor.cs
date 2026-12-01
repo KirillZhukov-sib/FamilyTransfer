@@ -8,6 +8,7 @@ using RevitToMySQL.Caching;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using VentilationEquipmentParser;
 
 namespace RevitToMySQL
 {
@@ -19,7 +20,9 @@ namespace RevitToMySQL
             DatabaseCache dbCache,
             SectionCache sectionCache,
             Dictionary<Document, ITypeParameterCacheProvider> typeCaches,
-            string wipCode)
+            string wipCode,
+            BlockResolver blockResolver,
+            string blockShortCode)
         {
             if (elements == null || !elements.Any())
                 return new List<FamilyInfo>();
@@ -29,17 +32,19 @@ namespace RevitToMySQL
             foreach (var e in elements)
             {
                 Document elementDoc = e.Document;
+                if (!typeCaches.TryGetValue(elementDoc, out var typeCache))//если не получается получить данные из переданного словаря с кэшэм, создай новый
 
-                if (!typeCaches.TryGetValue(elementDoc, out var typeCache))
                 {
                     typeCache = new TypeParameterCacheProvider(elementDoc);
                     typeCaches[elementDoc] = typeCache;
                 }
 
-                var instanceCache = new ParameterCache(e);
-                var typeCacheForElement = typeCache.Get(e);
-                var resolver = new ParameterResolver(instanceCache, typeCacheForElement);
+                //создание кэша параметров и кэша типов
+                var instanceCache = new ParameterCache(e);//кэш экземпляра
+                var typeCacheForElement = typeCache.Get(e);//кэш типа конкретного экземпляра
+                var resolver = new ParameterResolver(instanceCache, typeCacheForElement);//объединение экземляра + типа
 
+                //получение всех параметров 
                 string familyName = GetFamilyName(e, resolver);
                 string ucode = GetUcode(e, resolver);
                 string funcGroup = GetFuncGroup(resolver);
@@ -48,14 +53,15 @@ namespace RevitToMySQL
                 string workPressure = GetWorkPressure(resolver);
                 string ductEI = GetDuctEI(resolver);
                 string systemName = GetSystemName(e, resolver);
-                string size = GetElementSize(e, resolver);
+                //string size = GetElementSize(e, resolver);
+                string size = GetElementSize(e);
+                //string size = "0";
                 string amount = GetElementAmount(e, resolver);
-
+                //string Level = DensityAnalyzer.GetOverallBoundingBox(e);
                 var sectionInfo = sectionCache.GetSectionAndPartForElement(e);
                 int sortingCode = GetSortingCode(e, systemName, dbCache);
                 string order = MakeOrder(funcGroup, funcType, dbCache);
-
-                // СОЗДАЕМ ОБЪЕКТ
+                string projectName = GetProjectName(e.Document, mainDoc);
                 var item = new FamilyInfo
                 {
                     FamilyName = familyName,
@@ -73,20 +79,40 @@ namespace RevitToMySQL
                     Part = sectionInfo.part ?? "-",
                     ID = e.Id.IntegerValue,
                     SortingCode = sortingCode,
-                    WipCode = wipCode
+                    WipCode = wipCode,
+                    ProjectName = projectName,
+                    Level = "0",                    
+                    //Level = "0",                    
+                    BlockShortCode = blockShortCode,
+                    BlockInternalGuid = blockResolver.GetBlockInternalGuid(blockShortCode)
                 };
-
-                // ====== НОВОЕ: ВЫЧИСЛЯЕМ ХЕШ И ДОБАВЛЯЕМ СЛУЖЕБНЫЕ ПОЛЯ ======
                 HashHelper.UpdateHash(item);
-                // =========================================================
-
                 result.Add(item);
             }
-
             return result;
         }
-
-        // Остальные методы остаются без изменений
+        private static string GetProjectName(Document elementDoc, Document mainDoc)
+        {
+            try
+            {
+                if (elementDoc == null)
+                    return mainDoc?.Title ?? "-";
+                if (elementDoc.IsLinked)
+                {
+                    string title = elementDoc.Title;
+                    if (title.Contains("\\"))
+                        title = System.IO.Path.GetFileName(title);
+                    if (title.Contains("/"))
+                        title = System.IO.Path.GetFileName(title);
+                    return title ?? "-";
+                }
+                return mainDoc?.Title ?? elementDoc.Title ?? "-";
+            }
+            catch
+            {
+                return "-";
+            }
+        }
         private static string GetFamilyName(Element element, ParameterResolver resolver)
         {
             string value = resolver.GetString(ParametersInfo.FamilyName);
@@ -143,13 +169,11 @@ namespace RevitToMySQL
             string value = resolver.GetString(ParametersInfo.WorkPressureNominal);
             return !string.IsNullOrEmpty(value) ? value : "-";
         }
-
         private static string GetDuctEI(ParameterResolver resolver)
         {
             string value = resolver.GetString(ParametersInfo.FireResistance);
             return !string.IsNullOrEmpty(value) ? value : "-";
         }
-
         private static string GetSystemName(Element element, ParameterResolver resolver)
         {
             Parameter param = element.get_Parameter(BuiltInParameter.RBS_DUCT_PIPE_SYSTEM_ABBREVIATION_PARAM);
@@ -172,80 +196,282 @@ namespace RevitToMySQL
             }
             return "-";
         }
-
-        private static string GetElementSize(Element e, ParameterResolver resolver)
+        //временное решенеи по вычлинению размеров
+        private static string GetElementSize(Element e)
         {
             if (e == null) return "-";
+
             try
             {
+
                 if (e is Pipe)
                 {
-                    var sizeParam = e.get_Parameter(BuiltInParameter.RBS_CALCULATED_SIZE);
-                    string size = sizeParam?.AsString() ?? "-";
+                    double outerDiam = e.LookupParameter("Внешний диаметр")?.AsDouble() is double outerInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(outerInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
 
-                    double? outerDiam = resolver.GetDouble(ParametersInfo.OuterDiameter);
-                    double? innerDiam = resolver.GetDouble(ParametersInfo.InnerDiameter);
+                    double innerDiam = e.LookupParameter("Внутренний диаметр")?.AsDouble() is double innerInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(innerInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
 
-                    if (outerDiam.HasValue && innerDiam.HasValue)
-                    {
-                        double outerMm = UnitUtils.ConvertFromInternalUnits(outerDiam.Value, DisplayUnitType.DUT_MILLIMETERS);
-                        double innerMm = UnitUtils.ConvertFromInternalUnits(innerDiam.Value, DisplayUnitType.DUT_MILLIMETERS);
-                        double wallThickness = (outerMm - innerMm) / 2;
-                        return $"{size}x{wallThickness:F1}";
-                    }
-                    return size;
+                    var size = e.get_Parameter(BuiltInParameter.RBS_CALCULATED_SIZE)?.AsString() ?? "-";
+
+                    double wallThickness = (outerDiam - innerDiam) / 2;
+                    //if (outerDiam > 60)
+                    //{
+                    //    return $"{outerDiam}x{wallThickness}";
+
+                    //}
+                    /* else*/
+                    return $"{size}x{wallThickness}";
                 }
+
                 if (e is Duct)
                 {
+                    //круглые
                     Parameter diameterParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM);
                     if (diameterParam != null && diameterParam.HasValue && diameterParam.AsDouble() > 0)
-                        return diameterParam.AsValueString() ?? "-";
-
-                    double? height = resolver.GetDouble(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM.ToString());
-                    double? width = resolver.GetDouble(BuiltInParameter.RBS_CURVE_WIDTH_PARAM.ToString());
-
-                    if (height.HasValue && width.HasValue)
                     {
-                        double heightMm = UnitUtils.ConvertFromInternalUnits(height.Value, DisplayUnitType.DUT_MILLIMETERS);
-                        double widthMm = UnitUtils.ConvertFromInternalUnits(width.Value, DisplayUnitType.DUT_MILLIMETERS);
-                        return $"{Math.Max(heightMm, widthMm):F0}x{Math.Min(heightMm, widthMm):F0}";
+                        return diameterParam.AsValueString() ?? "-";
+                    }
+
+                    //прямоугольные
+                    Parameter heightParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+                    Parameter widthParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+                    if (heightParam != null && widthParam != null &&
+                        heightParam.HasValue && widthParam.HasValue)
+                    {
+                        double heightInMM = UnitUtils.ConvertFromInternalUnits(heightParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
+                        double widthInMM = UnitUtils.ConvertFromInternalUnits(widthParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
+                        return $"{Math.Max(heightInMM, widthInMM)}x{Math.Min(heightInMM, widthInMM)}";
                     }
                     return "-";
                 }
 
-                if (e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_DuctAccessory)
+                if (e.Category.Id.IntegerValue == (int)BuiltInCategory.OST_DuctAccessory)
                 {
-                    double? width = resolver.GetDouble(ParametersInfo.WidthMep);
-                    double? height = resolver.GetDouble(ParametersInfo.HeightMep);
+                    Parameter widthParam = e.LookupParameter("MEP_Ширина 1");
+                    Parameter heightParam = e.LookupParameter("MEP_Высота 1");
 
-                    if (width.HasValue && height.HasValue)
+                    if (widthParam != null && heightParam != null)
                     {
-                        double widthMm = UnitUtils.ConvertFromInternalUnits(width.Value, DisplayUnitType.DUT_MILLIMETERS);
-                        double heightMm = UnitUtils.ConvertFromInternalUnits(height.Value, DisplayUnitType.DUT_MILLIMETERS);
-                        return $"{Math.Max(widthMm, heightMm):F0}x{Math.Min(widthMm, heightMm):F0}";
+                        double width = widthParam.AsDouble() is double widthInFeet
+                            ? UnitUtils.ConvertFromInternalUnits(widthInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                            : 0;
+
+                        double height = heightParam.AsDouble() is double heightInFeet
+                            ? UnitUtils.ConvertFromInternalUnits(heightInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                            : 0;
+
+                        return $"{Math.Max(width, height)}x{Math.Min(width, height)}";
                     }
-
-                    double? diam = resolver.GetDouble(ParametersInfo.Diameter1);
-                    if (diam.HasValue)
+                    Parameter diamParam = e.LookupParameter("MEP_Диаметр 1");
+                    if (diamParam != null)
                     {
-                        double diamMm = UnitUtils.ConvertFromInternalUnits(diam.Value, DisplayUnitType.DUT_MILLIMETERS);
-                        return $"{diamMm:F0}";
+                        double diam = diamParam.AsDouble() is double diamInFeet
+                            ? UnitUtils.ConvertFromInternalUnits(diamInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                            : 0;
+
+                        return $"{diam}";
                     }
                     return "-";
+                }
+                if (e.Category.Id.IntegerValue == (int)BuiltInCategory.OST_DuctTerminal)
+                {
+                    double widthNom = e.LookupParameter("MEP_Ширина_Номинальная")?.AsDouble() is double widthNomInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(widthNomInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    double heightNom = e.LookupParameter("MEP_Высота_Номинальная")?.AsDouble() is double heightNomInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(heightNomInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    if (!double.IsNaN(widthNom) && !double.IsNaN(heightNom))
+                    {
+                        return $"{Math.Max(widthNom, heightNom):F0}x{Math.Min(widthNom, heightNom):F0}";
+                    }
+
+                    double width = e.LookupParameter("MEP_Ширина 1")?.AsDouble() is double widthInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(widthInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    double height = e.LookupParameter("MEP_Высота 1")?.AsDouble() is double heightInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(heightInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    if (!double.IsNaN(width) && !double.IsNaN(height))
+                    {
+                        return $"{Math.Max(width, height):F0}x{Math.Min(width, height):F0}";
+                    }
+
+                    double diam = e.LookupParameter("MEP_Диаметр 1")?.AsDouble() is double diamInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(diamInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    if (!double.IsNaN(diam))
+                    {
+                        return $"{diam}";
+                    }
+                    return "-";
+                }
+                if (e.Category.Id.IntegerValue == (int)BuiltInCategory.OST_PipeAccessory)
+                {
+                    double diam = e.LookupParameter("MEP_Диаметр 1")?.AsDouble() is double diamInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(diamInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    if (!double.IsNaN(diam))
+                    {
+                        return $"{diam:F0}";
+                    }
+
+                    double pipeSize = e.get_Parameter(BuiltInParameter.RBS_PIPE_SIZE_MAXIMUM)?.AsDouble() is double sizeInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(sizeInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    if (!double.IsNaN(pipeSize))
+                    {
+                        return $"{pipeSize:F0}";
+                    }
+
+                    return "-";
+                }
+
+                if (e.Category.Id.IntegerValue == (int)BuiltInCategory.OST_PipeFitting)
+                {
+                    double maxSize = e.LookupParameter("Максимальный диаметр")?.AsDouble() is double maxInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(maxInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    double minSize = e.LookupParameter("Минимальный диаметр")?.AsDouble() is double minInFeet
+                        ? UnitUtils.ConvertFromInternalUnits(minInFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    if (!double.IsNaN(maxSize) && !double.IsNaN(minSize))
+                    {
+                        //return $"{Math.Max(maxSize, minSize)} - {Math.Min(maxSize, minSize)}";
+                        return $"{Math.Max(maxSize, minSize)}";
+                    }
+                    //НО появись тройники с разными диамтрами в стволе и проходе!!!
+                    double diamLeft = e.LookupParameter("Диаметр_слева")?.AsDouble() is double diamLeftFeet
+                       ? UnitUtils.ConvertFromInternalUnits(diamLeftFeet, DisplayUnitType.DUT_MILLIMETERS)
+                       : double.NaN;
+
+                    double diamRight = e.LookupParameter("Диаметр_справа")?.AsDouble() is double diamRightFeet
+                      ? UnitUtils.ConvertFromInternalUnits(diamRightFeet, DisplayUnitType.DUT_MILLIMETERS)
+                      : double.NaN;
+
+                    if (!double.IsNaN(diamLeft) && !double.IsNaN(diamRight) && diamLeft == diamRight)
+                    {
+                        return $"{diamLeft}";
+                    }
+                    double diam2 = e.LookupParameter("MEP_Диаметр 2")?.AsDouble() is double diam2InFeet
+                        ? UnitUtils.ConvertFromInternalUnits(diam2InFeet, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    if (!double.IsNaN(diam2))
+                    {
+                        return $"{diam2}";
+                    }
+
+                    return "-";
+                }
+
+                if (e is FamilyInstance)
+                {
+                    //Parameter param = e.get_Parameter(BuiltInParameter.RBS_CALCULATED_SIZE);
+                    Parameter param = e.LookupParameter("MEP_Диаметр 1");
+                    return param?.AsString() ?? "-";
+                }
+
+                if (e is DuctInsulation || e is PipeInsulation)
+                {
+                    double thicknessInMm = e.get_Parameter(BuiltInParameter.RBS_INSULATION_THICKNESS_FOR_DUCT)?.AsDouble() is double thickness
+                        ? UnitUtils.ConvertFromInternalUnits(thickness, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    return !double.IsNaN(thicknessInMm) ? $"{thicknessInMm}" : "-";
                 }
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($" Ошибка получения размера: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Ошибка получения размера: {ex.Message}");
             }
             return "-";
         }
 
+
+        //private static string GetElementSize(Element e, ParameterResolver resolver)
+        //{
+        //    if (e == null) return "-";
+        //    try
+        //    {
+        //        if (e is Pipe)
+        //        {
+        //            var sizeParam = e.get_Parameter(BuiltInParameter.RBS_CALCULATED_SIZE);
+        //            string size = sizeParam?.AsString() ?? "-";
+
+        //            double? outerDiam = resolver.GetDouble(ParametersInfo.OuterDiameter);
+        //            double? innerDiam = resolver.GetDouble(ParametersInfo.InnerDiameter);
+
+        //            if (outerDiam.HasValue && innerDiam.HasValue)
+        //            {
+        //                double outerMm = UnitUtils.ConvertFromInternalUnits(outerDiam.Value, DisplayUnitType.DUT_MILLIMETERS);
+        //                double innerMm = UnitUtils.ConvertFromInternalUnits(innerDiam.Value, DisplayUnitType.DUT_MILLIMETERS);
+        //                double wallThickness = (outerMm - innerMm) / 2;
+        //                return $"{size}x{wallThickness:F1}";
+        //            }
+        //            return size;
+        //        }
+        //        if (e is Duct)
+        //        {
+        //            //круглые
+        //            Parameter diameterParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_DIAMETER_PARAM);
+        //            if (diameterParam != null && diameterParam.HasValue && diameterParam.AsDouble() > 0)
+        //                return diameterParam.AsValueString() ?? "-";
+
+        //            //прямоугольные заменить на решение через резолвер 
+        //            Parameter heightParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_HEIGHT_PARAM);
+        //            Parameter widthParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_WIDTH_PARAM);
+        //            if (heightParam != null && widthParam != null &&
+        //                heightParam.HasValue && widthParam.HasValue)
+        //            {
+        //                double heightInMM = UnitUtils.ConvertFromInternalUnits(heightParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
+        //                double widthInMM = UnitUtils.ConvertFromInternalUnits(widthParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
+        //                return $"{Math.Max(heightInMM, widthInMM)}x{Math.Min(heightInMM, widthInMM)}";
+        //            }
+        //            return "-";
+        //        }
+        //        if (e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_DuctAccessory)
+        //        {
+        //            double? width = resolver.GetDouble(ParametersInfo.WidthMep);
+        //            double? height = resolver.GetDouble(ParametersInfo.HeightMep);
+        //            if (width.HasValue && height.HasValue)
+        //            {
+        //                double widthMm = UnitUtils.ConvertFromInternalUnits(width.Value, DisplayUnitType.DUT_MILLIMETERS);
+        //                double heightMm = UnitUtils.ConvertFromInternalUnits(height.Value, DisplayUnitType.DUT_MILLIMETERS);
+        //                return $"{Math.Max(widthMm, heightMm):F0}x{Math.Min(widthMm, heightMm):F0}";
+        //            }
+        //            double? diam = resolver.GetDouble(ParametersInfo.Diameter1);
+        //            if (diam.HasValue)
+        //            { 
+        //                double diamMm = UnitUtils.ConvertFromInternalUnits(diam.Value, DisplayUnitType.DUT_MILLIMETERS);
+        //                return $"{diamMm:F0}";
+        //            }
+        //            return "-";
+        //        }
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        System.Diagnostics.Debug.WriteLine($" Ошибка получения размера: {ex.Message}");
+        //    }
+        //    return "-";
+        //} 
         private static string GetElementAmount(Element e, ParameterResolver resolver)
         {
             if (e == null) return "-";
 
-            try
+            try 
             {
                 if (e is Pipe || e is Duct)
                 {
@@ -257,7 +483,6 @@ namespace RevitToMySQL
                     }
                     return "-";
                 }
-
                 if (e is PipeInsulation || e is DuctInsulation)
                 {
                     Parameter areaParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_SURFACE_AREA);
@@ -276,7 +501,6 @@ namespace RevitToMySQL
                 return "-";
             }
         }
-
         private static string MakeOrder(string funcGroup, string funcType, DatabaseCache dbCache)
         {
             if (dbCache == null) return "-";
@@ -285,7 +509,7 @@ namespace RevitToMySQL
             {
                 int? groupOrder = dbCache.GetFuncGroupOrder(funcGroup ?? "");
                 int? typeOrder = dbCache.GetFuncTypeOrder(funcType ?? "");
-
+                 
                 string groupOrderStr = groupOrder.HasValue ? groupOrder.Value.ToString("D2") : "00";
                 string typeOrderStr = typeOrder.HasValue ? typeOrder.Value.ToString("D2") : "00";
 
@@ -296,7 +520,6 @@ namespace RevitToMySQL
                 return "-";
             }
         }
-
         private static int GetSortingCode(Element element, string systemName, DatabaseCache dbCache)
         {
             if (element == null || dbCache == null) return 0;
@@ -320,12 +543,11 @@ namespace RevitToMySQL
                 }
             }
             catch
-            {
+            { 
                 return 0;
             }
             return 0;
         }
-
         private static bool IsDuctSystem(string systemName)
         {
             if (string.IsNullOrEmpty(systemName)) return false;
@@ -333,7 +555,6 @@ namespace RevitToMySQL
                    systemName.Contains("ДП") || systemName.Contains("ДВ") ||
                    systemName.Contains("ПЕ") || systemName.Contains("ВЕ") || systemName.Contains("ДПЕ");
         }
-
         private static string SystemTransformer(string origSystem)
         {
             if (string.IsNullOrEmpty(origSystem)) return origSystem ?? "";
