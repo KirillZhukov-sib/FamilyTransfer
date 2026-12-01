@@ -208,6 +208,7 @@ namespace RevitToMySQL
 (
     FamilyName,
     Ucode,
+PositionID,
     FuncGroup,
     FuncTypes,
     Modification,
@@ -302,6 +303,7 @@ VALUES ");
                     SET
                         FamilyName = @FamilyName,
                         Ucode = @Ucode,
+                        PositionID = @PositionID,
                         FuncGroup = @FuncGroup,
                         FuncTypes = @FuncTypes,
                         Modification = @Modification,
@@ -379,7 +381,7 @@ VALUES ");
             {
                 DeleteBatch(connection, transaction, batch, tableName);
             }
-        } 
+        }
         private static void DeleteBatch(MySqlConnection connection, MySqlTransaction transaction, List<ExistingRecord> batch, string tableName)
         {
             StringBuilder sql = new StringBuilder();
@@ -413,6 +415,7 @@ VALUES ");
                 return string.Join(", ",
                     $"@FamilyName{index}",
                     $"@Ucode{index}",
+                    $"@PositionID{index}",
                     $"@FuncGroup{index}",
                     $"@FuncTypes{index}",
                     $"@Modification{index}",
@@ -431,7 +434,7 @@ VALUES ");
                     $"@LastModified{index}",
                     $"@LastModifiedBy{index}",
                     $"@ProjectName{index}",
-                    $"@BlockShortCode{index}", 
+                    $"@BlockShortCode{index}",
                     $"@BlockInternalGuid{index}");
             }
             return string.Join(", ",
@@ -462,6 +465,10 @@ VALUES ");
         {
             command.Parameters.AddWithValue($"@FamilyName{index}", ToDbValue(element.FamilyName));
             command.Parameters.AddWithValue($"@Ucode{index}", ToDbValue(element.Ucode));
+            if (tableName == "OV1")
+            {
+                command.Parameters.AddWithValue($"@PositionID{index}", ToDbValue(element.PositionID));
+            }
             command.Parameters.AddWithValue($"@FuncGroup{index}", ToDbValue(element.FuncGroup));
             command.Parameters.AddWithValue($"@FuncTypes{index}", ToDbValue(element.FuncTypes));
             command.Parameters.AddWithValue($"@Modification{index}", ToDbValue(element.Modification));
@@ -480,7 +487,7 @@ VALUES ");
             command.Parameters.AddWithValue($"@Section{index}", ToDbValue(element.Section));
             command.Parameters.AddWithValue($"@Part{index}", ToDbValue(element.Part));
             command.Parameters.AddWithValue($"@ID{index}", element.ID);
-            command.Parameters.AddWithValue($"@Sorting{index}", element.SortingCode); 
+            command.Parameters.AddWithValue($"@Sorting{index}", element.SortingCode);
             command.Parameters.AddWithValue($"@WipCode{index}", element.WipCode);
             command.Parameters.AddWithValue($"@Level{index}", ToDbValue(element.Level));
             command.Parameters.AddWithValue($"@DataHash{index}", ToDbValue(element.DataHash));
@@ -494,6 +501,10 @@ VALUES ");
         {
             command.Parameters.AddWithValue("@FamilyName", ToDbValue(element.FamilyName));
             command.Parameters.AddWithValue("@Ucode", ToDbValue(element.Ucode));
+            if (tableName == "OV1")
+            {
+                command.Parameters.AddWithValue("@PositionID", ToDbValue(element.PositionID)); 
+            }
             command.Parameters.AddWithValue("@FuncGroup", ToDbValue(element.FuncGroup));
             command.Parameters.AddWithValue("@FuncTypes", ToDbValue(element.FuncTypes));
             command.Parameters.AddWithValue("@Modification", ToDbValue(element.Modification));
@@ -530,6 +541,10 @@ VALUES ");
         {
             return string.IsNullOrEmpty(value) ? (object)DBNull.Value : value;
         }
+        private static object ToDbValue(int value)
+        {
+            return value == 0 ? (object)DBNull.Value : value;
+        }
         private static IEnumerable<List<T>> SplitIntoBatches<T>(List<T> source, int batchSize)
         {
             for (int i = 0; i < source.Count; i += batchSize)
@@ -539,7 +554,7 @@ VALUES ");
                     .Take(batchSize)
                     .ToList();
             }
-        } 
+        }
         private static void ValidateTableName(string tableName)
         {
             if (tableName != "OV1" && tableName != "OV2")

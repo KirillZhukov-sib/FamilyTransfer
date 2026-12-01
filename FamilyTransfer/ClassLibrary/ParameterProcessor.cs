@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using VentilationEquipmentParser;
+using MySql.Data.MySqlClient;
 
 namespace RevitToMySQL
 {
@@ -29,9 +30,25 @@ namespace RevitToMySQL
 
             var result = new List<FamilyInfo>(elements.Count);
 
+            //временное решение, перенести загрузку словаря в кэш
+            var dictionaryPosId = GetPositionsUcode("DBEDEQU");
+
+            //временное решение, перенести определение уровня в отдельный класс
+            var levelsByDocument = elements
+                .Select(e => e.Document)
+                .Distinct()
+                .ToDictionary(
+                    doc => doc,
+                    doc => new FilteredElementCollector(doc)
+                        .OfClass(typeof(Level))
+                        .Cast<Level>()
+                        .OrderByDescending(level => level.ProjectElevation)
+                        .ToArray());
+
             foreach (var e in elements)
             {
                 Document elementDoc = e.Document;
+
                 if (!typeCaches.TryGetValue(elementDoc, out var typeCache))//если не получается получить данные из переданного словаря с кэшэм, создай новый
 
                 {
@@ -47,6 +64,7 @@ namespace RevitToMySQL
                 //получение всех параметров 
                 string familyName = GetFamilyName(e, resolver);
                 string ucode = GetUcode(e, resolver);
+                int posId = dictionaryPosId.TryGetValue(ucode, out var v) ? v : 0; // новый параметр
                 string funcGroup = GetFuncGroup(resolver);
                 string funcType = GetFuncType(resolver);
                 string modification = GetModification(resolver);
@@ -62,10 +80,12 @@ namespace RevitToMySQL
                 int sortingCode = GetSortingCode(e, systemName, dbCache);
                 string order = MakeOrder(funcGroup, funcType, dbCache);
                 string projectName = GetProjectName(e.Document, mainDoc);
+                
                 var item = new FamilyInfo
                 {
                     FamilyName = familyName,
                     Ucode = ucode,
+                    PositionID = posId,
                     FuncGroup = funcGroup,
                     FuncTypes = funcType,
                     Modification = modification,
@@ -81,8 +101,7 @@ namespace RevitToMySQL
                     SortingCode = sortingCode,
                     WipCode = wipCode,
                     ProjectName = projectName,
-                    Level = "0",                    
-                    //Level = "0",                    
+                    Level = GetLowerLevelName(e, levelsByDocument[elementDoc]),
                     BlockShortCode = blockShortCode,
                     BlockInternalGuid = blockResolver.GetBlockInternalGuid(blockShortCode)
                 };
@@ -91,6 +110,52 @@ namespace RevitToMySQL
             }
             return result;
         }
+
+        //временное решение
+        private static readonly double LevelTolerance = UnitUtils.ConvertToInternalUnits(0.01, DisplayUnitType.DUT_MILLIMETERS);
+        private static string GetLowerLevelName(Element element, Level[] levelsDescending)
+        {
+            var bounds = element.get_BoundingBox(null);
+            if (bounds == null)
+                return "0";
+
+            double bottomZ = bounds.Min.Z;
+            var level = levelsDescending.FirstOrDefault(
+                candidate => candidate.ProjectElevation <= bottomZ + LevelTolerance);
+
+            return level?.Name ?? "0";
+        }
+
+
+        //временное решение, перенести загрузку словаря в кэш
+        public static Dictionary<string, int> GetPositionsUcode(string DB)
+        {
+            string connstring = ConnectionStringHelper.GetConnectionStringFromSecretJson(DB);
+            var result = new Dictionary<string, int>();
+
+            string query = @"SELECT position_ucode, position_id
+             FROM DBEDEQU.Equip_positions_pipes
+             WHERE position_ucode IS NOT NULL
+               AND position_id IS NOT NULL";
+
+            using (MySqlConnection conn = new MySqlConnection(connstring))
+            {
+                conn.Open();
+                using (MySqlCommand cmd = new MySqlCommand(query, conn))
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        string ucode = reader.IsDBNull(0) ? "" : reader.GetValue(0).ToString();
+                        int pos_id = reader.GetInt32(1);
+                        result[ucode] = pos_id;
+                    }
+                }
+            }
+            return result;
+        }
+
+
         private static string GetProjectName(Document elementDoc, Document mainDoc)
         {
             try
@@ -196,7 +261,7 @@ namespace RevitToMySQL
             }
             return "-";
         }
-        //временное решенеи по вычлинению размеров
+        //временное решение по вычислению размеров
         private static string GetElementSize(Element e)
         {
             if (e == null) return "-";
@@ -399,7 +464,6 @@ namespace RevitToMySQL
             }
             return "-";
         }
-
 
         //private static string GetElementSize(Element e, ParameterResolver resolver)
         //{

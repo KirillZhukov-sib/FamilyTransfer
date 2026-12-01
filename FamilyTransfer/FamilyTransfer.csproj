@@ -254,7 +254,6 @@
     <Compile Include="ClassLibrary\HashHelper.cs" />
     <Compile Include="ClassLibrary\IncrementalExporter.cs" />
     <Compile Include="ClassLibrary\LevelDetector.cs" />
-    <Compile Include="ClassLibrary\NewFolder1\Class1.cs" />
     <Compile Include="ClassLibrary\SectionCache.cs" />
     <Compile Include="Unused\MySqlExporter.cs" />
     <Compile Include="ClassLibrary\ConnectionStringHelper.cs" />
@@ -290,6 +289,7 @@
     </Page>
   </ItemGroup>
   <ItemGroup>
+    <Folder Include="ClassLibrary\NewFolder1\" />
     <Folder Include="Models\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

@@ -96,7 +96,7 @@ namespace RevitToMySQL
                     BoundingBoxXYZ parkBounds = parkingForm.get_BoundingBox(null);
                     if (parkBounds != null)
                     {
-                        double lengthX = (parkBounds.Max.X - parkBounds.Min.X) / civilForms.C ount;
+                        double lengthX = (parkBounds.Max.X - parkBounds.Min.X) / civilForms.Count;
 
                         for (int i = 0; i < civilForms.Count; i++)
                         {

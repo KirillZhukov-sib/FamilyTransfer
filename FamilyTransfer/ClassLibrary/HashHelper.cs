@@ -14,6 +14,7 @@ namespace RevitToMySQL
             string data = string.Join("|",
                 item.FamilyName ?? "",
                 item.Ucode ?? "",
+                item.PositionID.ToString() ?? "",   
                 item.FuncGroup ?? "",
                 item.FuncTypes ?? "",
                 item.Modification ?? "",

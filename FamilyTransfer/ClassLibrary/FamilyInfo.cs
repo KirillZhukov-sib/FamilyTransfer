@@ -14,7 +14,7 @@ namespace RevitToMySQL
     {
         public string FamilyName { get; set; }
         public string Ucode { get; set; }
-        public string PositionID { get; set; }//добавить получение параметра
+        public int PositionID { get; set; }//добавить получение параметра
         public string FuncGroup { get; set; }
         public string FuncTypes { get; set; }
         public string Modification { get; set; }
