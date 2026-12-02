@@ -11,6 +11,7 @@ namespace RevitToMySQL
         private Dictionary<string, int> _sortingCodesOV1;
         private Dictionary<string, int> _sortingCodesOV2;
         private Dictionary<(string ucode, string modification), List<SubEquipment>> _subEquipmentMap;
+        private Dictionary<string, int> _positionsByUcode;
 
         public class SubEquipment
         {
@@ -51,6 +52,7 @@ namespace RevitToMySQL
                     cache._funcGroupOrders = LoadSimpleDictionary(connection, "SELECT funcgroup_name, funcgroup_order FROM Equip_funcgroups");
                     cache._funcTypeOrders = LoadSimpleDictionary(connection, "SELECT functype_name, functype_order FROM Equip_functypes");
                     cache._subEquipmentMap = LoadSubEquipment(connection);
+                    cache._positionsByUcode = GetPositionsUcode(connection);
                 }
 
                 string sortingConnection =ConnectionStringHelper.GetConnectionStringFromSecretJson("DBEDCLC");
@@ -203,6 +205,29 @@ namespace RevitToMySQL
             }
             return map;
         }
+        private static Dictionary<string, int> GetPositionsUcode(MySqlConnection connection)
+        {
+            var result = new Dictionary<string, int>();
+
+            const string query = @"SELECT position_ucode, position_id
+                                    FROM DBEDEQU.Equip_positions_pipes
+                                    WHERE position_ucode IS NOT NULL
+                                    AND position_id IS NOT NULL;";
+
+            using (var cmd = new MySqlCommand(query, connection))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    string ucode = reader.GetValue(0).ToString().Trim();
+
+                    if (ucode.Length > 0)
+                        result[ucode] = reader.GetInt32(1);
+                }
+            }
+
+            return result;
+        }
         public int? GetFuncGroupOrder(string groupName)
         {
             if (string.IsNullOrEmpty(groupName) || _funcGroupOrders == null)
@@ -238,6 +263,15 @@ namespace RevitToMySQL
 
             var key = (ucode, modification);
             return _subEquipmentMap.TryGetValue(key, out var list) ? list : null;
+        }
+        public int GetPositionId(string ucode)
+        {
+            string key = (ucode ?? "").Trim();
+
+            return _positionsByUcode != null
+                && _positionsByUcode.TryGetValue(key, out int positionId)
+                ? positionId
+                : 0;
         }
     }
 }

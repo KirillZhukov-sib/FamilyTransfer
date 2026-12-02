@@ -142,12 +142,15 @@ namespace RevitToMySQL
                         {
                             FamilyName = "комплектация",
                             Ucode = sub.Ucode ?? "",
+                            PositionID = dbCache.GetPositionId(sub.Ucode),
+                            
                             Modification = sub.Modification ?? "",
                             WorkPressure = sub.WorkPressure ?? "",
                             Size = GetFinalSize(sub.Size, familySize),
                             Amount = sub.Amount ?? "-",
                             SystemName = systemName,
-                            ID = equipmentId,
+                            //ID = equipmentId,
+                            ID = parentInfo.ID,
                             Section = section,
                             Part = part,
                             Order = order,
@@ -185,15 +188,14 @@ namespace RevitToMySQL
                     $"Ошибка в EquipmentDetector:\n\n{ex.Message}\n\n" +
                     $"StackTrace:\n{ex.StackTrace}");
             }
-            log?.Invoke(
-    $"Комплектации — проверено элементов: {familyList.Count}; " +
-    $"нет родителя: {parentsMissing}; " +
-    $"нет пары в справочнике: {keysMissing}; " +
-    $"родителей с совпадением: {parentsMatched}; " +
-    $"кандидатов: {candidates}; " +
-    $"отклонено триггером: {triggersRejected}; " +
-    $"дубликатов: {duplicates}; " +
-    $"создано: {result.Count}");
+            log?.Invoke(                        $"Комплектации — проверено элементов: {familyList.Count}; " +
+                        $"нет родителя: {parentsMissing}; " +
+                        $"нет пары в справочнике: {keysMissing}; " +
+                        $"родителей с совпадением: {parentsMatched}; " +
+                        $"кандидатов: {candidates}; " +
+                        $"отклонено триггером: {triggersRejected}; " +
+                        $"дубликатов: {duplicates}; " +
+                        $"создано: {result.Count}");
 
             foreach (string example in missingExamples)
             {
@@ -289,8 +291,7 @@ namespace RevitToMySQL
                 string parameterName = match.Groups[2].Value.Trim();
                 string expectedText = match.Groups[3].Value.Trim();
 
-                Parameter parameter = GetParameter(
-                    element, familyType, parameterName);
+                Parameter parameter = GetParameter(element, familyType, parameterName);
 
                 if (parameter == null || !parameter.HasValue)
                 {
@@ -374,7 +375,6 @@ namespace RevitToMySQL
                 return false;
             }
         }
-
         private static bool TryReadTriggerBool(string text, out bool value)
         {
             value = false;
@@ -399,17 +399,13 @@ namespace RevitToMySQL
                     return false;
             }
         }
-
-        private static Parameter GetParameter(
-            Element element,
-            Element familyType,
-            string parameterName)
+        private static Parameter GetParameter(Element element, Element familyType, string parameterName)
         {
             if (string.IsNullOrWhiteSpace(parameterName))
                 return null;
             try
             {
-                Parameter parameter =element?.LookupParameter(parameterName);
+                Parameter parameter = element?.LookupParameter(parameterName);
 
                 if (parameter != null)
                 {
@@ -566,14 +562,14 @@ namespace RevitToMySQL
                 return CleanSize(familySize);
             }
             if (equipmentSize == "{SIZE}" ||
-                equipmentSize == "[SIZE]" || 
+                equipmentSize == "[SIZE]" ||
                 equipmentSize == "$SIZE$" ||
                 equipmentSize.Equals("SIZE", StringComparison.OrdinalIgnoreCase))
             {
                 return CleanSize(familySize);
             }
             if (equipmentSize == "-")
-            { 
+            {
                 return "-";
             }
             string result = equipmentSize;
