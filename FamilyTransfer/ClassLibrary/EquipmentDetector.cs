@@ -164,7 +164,7 @@ namespace RevitToMySQL
 
                         HashHelper.UpdateHash(equipItem);
 
-                        string uniqueKey = $"{equipItem.ID}|{equipItem.WipCode}";
+                        string uniqueKey = ExportKeyHelper.GetKey(equipItem);
                         if (!uniqueKeys.Add(uniqueKey))
                         {
                             duplicates++;

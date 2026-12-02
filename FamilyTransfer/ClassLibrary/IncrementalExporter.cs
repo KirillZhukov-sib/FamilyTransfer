@@ -50,6 +50,10 @@ namespace RevitToMySQL
                     FamilyInfo current = pair.Value;
                     if (existingDictionary.TryGetValue(key, out ExistingRecord existing))
                     {
+                        // Переносим суррогатный PK из БД в текущий элемент,
+                        // чтобы UPDATE выполнялся по RowId.
+                        current.RowId = existing.RowId;
+
                         // Элемент уже существует
                         if (!string.Equals(existing.DataHash, current.DataHash, StringComparison.Ordinal))
                         {
@@ -126,19 +130,23 @@ namespace RevitToMySQL
                     FamilyInfo duplicate = dictionary[key];
 
                     throw new InvalidOperationException(
-                        $"[{tableName}] Обнаружен дубликат PRIMARY KEY.\n" +
+                        $"[{tableName}] Обнаружен дубликат бизнес-ключа (ID, WipCode, Order, Ucode).\n" +
                         $"ID: {element.ID}\n" +
-                        $"WipCode: {element.WipCode}\n\n" +
+                        $"WipCode: {element.WipCode}\n" +
+                        $"Order: {element.Order}\n" +
+                        $"Ucode: {element.Ucode}\n\n" +
 
                         $"Первый элемент:\n" +
                         $"FamilyName={duplicate.FamilyName}\n" +
                         $"Ucode={duplicate.Ucode}\n" +
-                        $"Modification={duplicate.Modification}\n\n" +
+                        $"Modification={duplicate.Modification}\n" +
+                        $"Size={duplicate.Size}\n\n" +
 
                         $"Дубликат:\n" +
                         $"FamilyName={element.FamilyName}\n" +
                         $"Ucode={element.Ucode}\n" +
-                        $"Modification={element.Modification}");
+                        $"Modification={element.Modification}\n" +
+                        $"Size={element.Size}");
                 }
                 dictionary.Add(key, element);
             }
@@ -153,8 +161,11 @@ namespace RevitToMySQL
 
             string sql = $@"
                     SELECT
+                    RowId,
                     ID,
                     WipCode,
+                    `Order`,
+                    Ucode,
                     DataHash
                 FROM `{tableName}`";
 
@@ -165,15 +176,22 @@ namespace RevitToMySQL
                 {
                     ExistingRecord record = new ExistingRecord
                     {
+                        RowId = reader.GetInt64("RowId"),
                         ID = reader.GetInt32("ID"),
                         WipCode = reader.GetString("WipCode"),
+                        Order = reader.IsDBNull(reader.GetOrdinal("Order")) ? null : reader.GetString("Order"),
+                        Ucode = reader.IsDBNull(reader.GetOrdinal("Ucode")) ? null : reader.GetString("Ucode"),
                         DataHash = reader.IsDBNull(reader.GetOrdinal("DataHash")) ? null : reader.GetString("DataHash")
                     };
-                    string key = $"{record.ID}|{record.WipCode}";
+
+                    // Бизнес-ключ должен совпадать с ExportKeyHelper.GetKey()
+                    string key = $"{record.ID}|{record.WipCode}|{record.Order ?? ""}|{record.Ucode ?? ""}";
 
                     if (result.ContainsKey(key))
                     {
-                        throw new InvalidOperationException($"[{tableName}] В БД обнаружен " + $"дубликат PRIMARY KEY: {key}");
+                        throw new InvalidOperationException(
+                            $"[{tableName}] В БД обнаружен дубликат бизнес-ключа: {key}. " +
+                            $"Проверьте уникальность (ID, WipCode, Order, Ucode).");
                     }
                     result.Add(key, record);
                 }
@@ -323,8 +341,7 @@ VALUES ");
                         BlockShortCode = @BlockShortCode,
                         BlockInternalGuid = @BlockInternalGuid
                     WHERE
-                        ID = @ID
-                        AND WipCode = @WipCode";
+                        RowId = @RowId";
             }
             else
             {
@@ -352,8 +369,7 @@ VALUES ");
                         BlockShortCode = @BlockShortCode,
                         BlockInternalGuid = @BlockInternalGuid
                     WHERE
-                        ID = @ID
-                        AND WipCode = @WipCode";
+                        RowId = @RowId";
             }
             using (MySqlCommand command = new MySqlCommand(sql, connection, transaction))
             {
@@ -365,6 +381,7 @@ VALUES ");
                     throw new InvalidOperationException(
                         $"[{tableName}] UPDATE не затронул " +
                         $"ровно одну запись. " +
+                        $"RowId={element.RowId}, " +
                         $"ID={element.ID}, " +
                         $"WipCode={element.WipCode}");
                 }
@@ -385,22 +402,21 @@ VALUES ");
         private static void DeleteBatch(MySqlConnection connection, MySqlTransaction transaction, List<ExistingRecord> batch, string tableName)
         {
             StringBuilder sql = new StringBuilder();
-            sql.Append($"DELETE FROM `{tableName}` WHERE ");
+            sql.Append($"DELETE FROM `{tableName}` WHERE RowId IN (");
             for (int i = 0; i < batch.Count; i++)
             {
                 if (i > 0)
-                    sql.Append(" OR ");
+                    sql.Append(", ");
 
-                sql.Append(
-                    $"(ID = @id{i} AND WipCode = @wip{i})");
+                sql.Append($"@rowId{i}");
             }
+            sql.Append(")");
 
             using (MySqlCommand command = new MySqlCommand(sql.ToString(), connection, transaction))
             {
                 for (int i = 0; i < batch.Count; i++)
                 {
-                    command.Parameters.AddWithValue($"@id{i}", batch[i].ID);
-                    command.Parameters.AddWithValue($"@wip{i}", batch[i].WipCode);
+                    command.Parameters.AddWithValue($"@rowId{i}", batch[i].RowId);
                 }
                 command.ExecuteNonQuery();
             }
@@ -503,7 +519,7 @@ VALUES ");
             command.Parameters.AddWithValue("@Ucode", ToDbValue(element.Ucode));
             if (tableName == "OV1")
             {
-                command.Parameters.AddWithValue("@PositionID", ToDbValue(element.PositionID)); 
+                command.Parameters.AddWithValue("@PositionID", ToDbValue(element.PositionID));
             }
             command.Parameters.AddWithValue("@FuncGroup", ToDbValue(element.FuncGroup));
             command.Parameters.AddWithValue("@FuncTypes", ToDbValue(element.FuncTypes));
@@ -529,6 +545,7 @@ VALUES ");
             command.Parameters.AddWithValue("@LastModifiedBy", Environment.UserName);
             command.Parameters.AddWithValue("@ID", element.ID);
             command.Parameters.AddWithValue("@WipCode", element.WipCode);
+            command.Parameters.AddWithValue("@RowId", element.RowId);
             command.Parameters.AddWithValue("@ProjectName", ToDbValue(element.ProjectName));
             command.Parameters.AddWithValue("@BlockShortCode", ToDbValue(element.BlockShortCode));
             command.Parameters.AddWithValue("@BlockInternalGuid", ToDbValue(element.BlockInternalGuid));
@@ -567,8 +584,11 @@ VALUES ");
         // ==========================================================
         private class ExistingRecord
         {
+            public long RowId { get; set; }
             public int ID { get; set; }
             public string WipCode { get; set; }
+            public string Order { get; set; }
+            public string Ucode { get; set; }
             public string DataHash { get; set; }
         }
     }

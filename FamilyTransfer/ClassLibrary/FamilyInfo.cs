@@ -12,6 +12,7 @@ namespace RevitToMySQL
 {
     public class FamilyInfo
     {
+        public long RowId { get; set; }
         public string FamilyName { get; set; }
         public string Ucode { get; set; }
         public int PositionID { get; set; }//добавить получение параметра
