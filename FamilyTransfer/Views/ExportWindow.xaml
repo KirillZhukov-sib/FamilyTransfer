@@ -2,10 +2,10 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Экспорт в MySQL" 
-        Height="550" Width="800"
+        Height="600" Width="800"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanResize"
-        MinHeight="500" MinWidth="750">
+        MinHeight="550" MinWidth="750">
 
     <Window.Resources>
         <Style TargetType="CheckBox">
@@ -142,6 +142,30 @@
                           IsChecked="{Binding ExportToExcel, Mode=TwoWay}"
                           IsEnabled="{Binding CanChangeExportOptions}"
                           FontWeight="SemiBold" Foreground="#2C3E50"/>
+
+                <!-- Папка сохранения готовой спецификации -->
+                <StackPanel Margin="20,4,0,4" IsEnabled="{Binding CanChangeExcelPath}">
+                    <TextBlock Text="Папка сохранения Excel:"
+                               FontSize="12" Foreground="#2C3E50"
+                               Margin="0,0,0,3"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox Grid.Column="0"
+                                 Text="{Binding ExcelOutputPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="{Binding ExcelOutputPath}"
+                                 FontSize="12" MinHeight="27"
+                                 VerticalContentAlignment="Center"
+                                 HorizontalScrollBarVisibility="Hidden"/>
+                        <Button Grid.Column="1" Content="Обзор…"
+                                Command="{Binding BrowseExcelPathCommand}"
+                                Margin="5,0,0,0" Padding="8,2"
+                                MinHeight="27" FontSize="12"
+                                ToolTip="Выбрать папку сохранения Excel"/>
+                    </Grid>
+                </StackPanel>
             </StackPanel>
 
             <!-- Кнопки Старт/Стоп -->

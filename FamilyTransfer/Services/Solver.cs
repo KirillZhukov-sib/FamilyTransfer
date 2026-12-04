@@ -17,6 +17,32 @@ namespace FamilyTransfer.Services
 {
     public class Solver
     {
+        public const string DefaultExcelDirectory =
+            @"\\picompany.ru\pikp\Dep\DR\EN\OV\kzhukov\Project 1\спека xlsx";
+
+        // Шаблон остаётся в исходной папке независимо от места сохранения.
+        private static string ValidateExcelDirectory(string outputDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(outputDirectory))
+                throw new InvalidOperationException("Укажите папку сохранения Excel.");
+
+            string directory = outputDirectory.Trim();
+            bool isUnc = directory.StartsWith(@"\\", StringComparison.Ordinal);
+            bool isDrivePath = directory.Length >= 3 &&
+                char.IsLetter(directory[0]) && directory[1] == ':' &&
+                (directory[2] == '\\' || directory[2] == '/');
+
+            if (!isUnc && !isDrivePath)
+                throw new InvalidOperationException("Укажите полный путь к папке сохранения Excel.");
+
+            directory = Path.GetFullPath(directory);
+            if (!Directory.Exists(directory))
+                throw new DirectoryNotFoundException(
+                    "Папка сохранения Excel не существует или недоступна: " + directory);
+
+            return directory;
+        }
+
         public static string MakeConnectionString(string DB)
         {
             return ConnectionStringHelper.GetConnectionStringFromSecretJson(DB);
@@ -27,7 +53,8 @@ namespace FamilyTransfer.Services
             string blockShortCode,
             string blockInternalGuid,
             Action<string> log,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            string outputDirectory = DefaultExcelDirectory)
         {
             if (string.IsNullOrWhiteSpace(blockShortCode) ||
                 string.IsNullOrWhiteSpace(blockInternalGuid))
@@ -37,6 +64,8 @@ namespace FamilyTransfer.Services
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            outputDirectory = ValidateExcelDirectory(outputDirectory);
+            WriteLog(log, $"Папка сохранения Excel: {outputDirectory}");
             log?.Invoke("Получение волны и индекса бренд-листа...");
 
             // Get_WN_Big, MakeApList, BL_Cache и InsertData принимают ИМЯ БД.
@@ -78,7 +107,8 @@ namespace FamilyTransfer.Services
                 blockShortCode,
                 connectionString,
                 log,
-                cancellationToken);
+                cancellationToken,
+                outputDirectory);
         }
 
         private static void WriteLog(Action<string> log, string message = "")
@@ -97,7 +127,8 @@ namespace FamilyTransfer.Services
             string modelName,
             string connectionString,
             Action<string> log,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            string outputDirectory)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -149,7 +180,8 @@ namespace FamilyTransfer.Services
                 string outputPath = worker.Run(
                     modelName,
                     connectionString,
-                    logger);
+                    logger,
+                    outputDirectory);
 
                 excelCompleted = true;
                 WriteLog(log, $"Excel успешно сформирован: {outputPath}");
@@ -728,12 +760,11 @@ namespace FamilyTransfer.Services
         public static string XslxMaker(
             string modelName,
             Action<string> log = null,
-            string connectionString = null)
+            string connectionString = null,
+            string outputDirectory = DefaultExcelDirectory)
         {
-            string path = @"\\picompany.ru\pikp\Dep\DR\EN\OV\kzhukov\Project 1\спека xlsx\";
-
-            string templatePath = Path.Combine(path, "шаблон.xlsx");
-            string outputPath = Path.Combine(path, modelName + ".xlsx");
+            string templatePath = Path.Combine(DefaultExcelDirectory, "шаблон.xlsx");
+            string outputPath = Path.Combine(outputDirectory, modelName + ".xlsx");
 
             using (var workbook = new XLWorkbook(templatePath))
             {
@@ -1705,18 +1736,28 @@ namespace FamilyTransfer.Services
                     decimal Amount,
                     string Order,
                     string WipCode,
-                    string Size)> source)
+                    string Size)> source,
+                    bool sortByDescription = false)
                 {
                     // Объединение по наименованию и артикулу
                     // внутри текущей категории
 
-                    var groupedElements = source
+                    var groups = source
                         .GroupBy(x => (
                             x.Description,
-                            x.Article))
-                        .OrderBy(g => g.Min(x => x.Id))
-                        .ThenBy(g => g.Key.Description)
-                        .ThenBy(g => g.Key.Article);
+                            x.Article));
+
+                    // Алфавитная сортировка только внутри категорий
+                    var descriptionComparer = StringComparer.Create(
+                        CultureInfo.GetCultureInfo("ru-RU"), true);
+
+                    var groupedElements = sortByDescription
+                        ? groups.OrderBy(g => g.Key.Description, descriptionComparer)
+                                .ThenBy(g => g.Key.Article)
+                                .ThenBy(g => g.Min(x => x.Id))
+                        : groups.OrderBy(g => g.Min(x => x.Id))
+                                .ThenBy(g => g.Key.Description)
+                                .ThenBy(g => g.Key.Article);
 
                     foreach (var group in groupedElements)
                     {
@@ -1932,7 +1973,8 @@ namespace FamilyTransfer.Services
                             // включая комплектации родительских семейств
 
                             WriteElements(
-                                category.Select(x => x.Element));
+                                category.Select(x => x.Element),
+                                sortByDescription: true);
                         }
                     }
                 }
@@ -2231,13 +2273,15 @@ namespace FamilyTransfer.Services
         public string Run(
             string modelName,
             string connectionString,
-            ExcelDomainLogger logger)
+            ExcelDomainLogger logger,
+            string outputDirectory)
         {
             logger.Write($"XslxMaker выполняется в AppDomain: {AppDomain.CurrentDomain.FriendlyName}");
             return Solver.XslxMaker(
                 modelName,
                 logger.Write,
-                connectionString);
+                connectionString,
+                outputDirectory);
         }
 
         public override object InitializeLifetimeService()

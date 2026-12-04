@@ -3,7 +3,6 @@ using Autodesk.Revit.UI;
 using FamilyTransfer;
 using FamilyTransfer.Cache;
 using FamilyTransfer.Services;
-using Org.BouncyCastle.Asn1.X509;
 using RevitToMySQL;
 using RevitToMySQL.Caching;
 using System;
@@ -227,6 +226,22 @@ namespace FamilyTransfer.ViewModels
         private bool _exportToMySql = true;
         private bool _exportToExcel = true;
         private string _excelExportInfo = "Экспорт Excel не выполнялся";
+        private string _excelOutputPath = Solver.DefaultExcelDirectory;
+
+        public string ExcelOutputPath
+        {
+            get => _excelOutputPath;
+            set
+            {
+                if (_excelOutputPath == value)
+                    return;
+
+                _excelOutputPath = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public bool CanChangeExcelPath => !_isExporting && ExportToExcel;
 
         public bool ExportToMySql
         {
@@ -254,6 +269,7 @@ namespace FamilyTransfer.ViewModels
                 _exportToExcel = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CanStart));
+                OnPropertyChanged(nameof(CanChangeExcelPath));
                 CommandManager.InvalidateRequerySuggested();
             }
         }
@@ -272,6 +288,7 @@ namespace FamilyTransfer.ViewModels
         // Команды
         public ICommand StartCommand { get; }
         public ICommand StopCommand { get; }
+        public ICommand BrowseExcelPathCommand { get; }
         public ICommand SelectAllPipesCommand { get; }
         public ICommand DeselectAllPipesCommand { get; }
         public ICommand SelectAllDuctsCommand { get; }
@@ -288,6 +305,7 @@ namespace FamilyTransfer.ViewModels
 
             StartCommand = new RelayCommand(async () => await StartExportAsync(), () => CanStart);
             StopCommand = new RelayCommand(StopExport, () => CanStop);
+            BrowseExcelPathCommand = new RelayCommand(BrowseExcelPath, () => CanChangeExcelPath);
 
             SelectAllPipesCommand = new RelayCommand(SelectAllPipes);
             DeselectAllPipesCommand = new RelayCommand(DeselectAllPipes);
@@ -296,6 +314,32 @@ namespace FamilyTransfer.ViewModels
 
             LoadLinks();
             LoadSections();
+        }
+
+        // Выбор папки сохранения Excel (UI-поток).
+        private void BrowseExcelPath()
+        {
+            if (!CanChangeExcelPath)
+                return;
+
+            try
+            {
+                using (var dialog = new System.Windows.Forms.FolderBrowserDialog())
+                {
+                    dialog.Description = "Выберите папку сохранения спецификации Excel";
+                    dialog.ShowNewFolderButton = true;
+                    dialog.SelectedPath = ExcelOutputPath ?? Solver.DefaultExcelDirectory;
+
+                    if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                        ExcelOutputPath = dialog.SelectedPath;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogMessage("Ошибка выбора папки Excel: " + ex.Message);
+                MessageBox.Show("Не удалось выбрать папку:\n" + ex.Message,
+                    "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         // ========== ЗАГРУЗКА СВЯЗЕЙ ==========
@@ -526,6 +570,7 @@ namespace FamilyTransfer.ViewModels
             // Фиксируем выбор на момент запуска.
             bool exportMySql = ExportToMySql;
             bool exportExcel = ExportToExcel;
+            string excelOutputPath = ExcelOutputPath;
 
             _isExporting = true;
             _cancellationTokenSource = new CancellationTokenSource();
@@ -534,6 +579,7 @@ namespace FamilyTransfer.ViewModels
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
             OnPropertyChanged(nameof(CanChangeExportOptions));
+            OnPropertyChanged(nameof(CanChangeExcelPath));
             CommandManager.InvalidateRequerySuggested();
 
             LogMessage("========== НАЧАЛО ЭКСПОРТА ==========");
@@ -616,7 +662,7 @@ namespace FamilyTransfer.ViewModels
                     ExcelExportInfo = "Формирование спецификации Excel...";
 
                     string excelPath = await Task.Run(
-                        () => ExportExcelSpecification(modelTitle, token),
+                        () => ExportExcelSpecification(modelTitle, token, excelOutputPath),
                         token);
 
                     excelSaved = true;
@@ -710,6 +756,7 @@ namespace FamilyTransfer.ViewModels
                 OnPropertyChanged(nameof(CanStart));
                 OnPropertyChanged(nameof(CanStop));
                 OnPropertyChanged(nameof(CanChangeExportOptions));
+                OnPropertyChanged(nameof(CanChangeExcelPath));
                 CommandManager.InvalidateRequerySuggested();
 
                 // Разрешаем следующий автоматический экспорт.
@@ -719,7 +766,7 @@ namespace FamilyTransfer.ViewModels
 
         // Независимый этап Excel: работает и без выгрузки Revit в MySQL.
         private string ExportExcelSpecification(
-            string modelTitle, CancellationToken cancellationToken)
+            string modelTitle, CancellationToken cancellationToken, string outputDirectory)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -738,7 +785,7 @@ namespace FamilyTransfer.ViewModels
             LogMessage($"BlockInternalGuid для Excel: {blockInternalGuid}");
 
             return Solver.ExportSpecification(
-                blockShortCode, blockInternalGuid, LogMessage, cancellationToken);
+                blockShortCode, blockInternalGuid, LogMessage, cancellationToken, outputDirectory);
         }
 
         private void StopExport()
