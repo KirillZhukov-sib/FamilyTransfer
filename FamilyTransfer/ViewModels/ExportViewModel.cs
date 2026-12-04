@@ -2,6 +2,8 @@
 using Autodesk.Revit.UI;
 using FamilyTransfer;
 using FamilyTransfer.Cache;
+using FamilyTransfer.Services;
+using Org.BouncyCastle.Asn1.X509;
 using RevitToMySQL;
 using RevitToMySQL.Caching;
 using System;
@@ -44,8 +46,8 @@ namespace FamilyTransfer.ViewModels
                 OnPropertyChanged(
                     nameof(AutoRunAfterSyncBinding));
             }
-        }        
-        public bool ShouldStartImmediately { get; set; } = false;        
+        }
+        public bool ShouldStartImmediately { get; set; } = false;
         // Свойства для привязки к UI        
         private string _documentTitle;
         private string _databaseName = "DBED";
@@ -221,8 +223,51 @@ namespace FamilyTransfer.ViewModels
             set { _isIndeterminate = value; OnPropertyChanged(); }
         }
 
-        public bool CanStart => !_isExporting;
+        // ========== ВЫБОР ВИДА ЭКСПОРТА ==========
+        private bool _exportToMySql = true;
+        private bool _exportToExcel = true;
+        private string _excelExportInfo = "Экспорт Excel не выполнялся";
+
+        public bool ExportToMySql
+        {
+            get => _exportToMySql;
+            set
+            {
+                if (_exportToMySql == value)
+                    return;
+
+                _exportToMySql = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(CanStart));
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+
+        public bool ExportToExcel
+        {
+            get => _exportToExcel;
+            set
+            {
+                if (_exportToExcel == value)
+                    return;
+
+                _exportToExcel = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(CanStart));
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+
+        public string ExcelExportInfo
+        {
+            get => _excelExportInfo;
+            set { _excelExportInfo = value; OnPropertyChanged(); }
+        }
+
+        public bool CanStart => !_isExporting &&
+            (ExportToMySql || ExportToExcel);
         public bool CanStop => _isExporting;
+        public bool CanChangeExportOptions => !_isExporting;
 
         // Команды
         public ICommand StartCommand { get; }
@@ -475,38 +520,48 @@ namespace FamilyTransfer.ViewModels
 
         private async Task StartExportAsync()
         {
-            if (_isExporting)
+            if (!CanStart)
                 return;
 
+            // Фиксируем выбор на момент запуска.
+            bool exportMySql = ExportToMySql;
+            bool exportExcel = ExportToExcel;
+
             _isExporting = true;
-            _cancellationTokenSource =
-                new CancellationTokenSource();
+            _cancellationTokenSource = new CancellationTokenSource();
+            CancellationToken token = _cancellationTokenSource.Token;
 
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
+            OnPropertyChanged(nameof(CanChangeExportOptions));
+            CommandManager.InvalidateRequerySuggested();
 
             LogMessage("========== НАЧАЛО ЭКСПОРТА ==========");
+            LogMessage($"Экспорт в MySQL: {exportMySql}");
+            LogMessage($"Экспорт в Excel: {exportExcel}");
             LogMessage($"База данных: {DatabaseName}");
-            LogMessage(
-                $"Включая связанные модели: {IncludeLinkedModels}");
+            LogMessage($"Включая связанные модели: {IncludeLinkedModels}");
 
-            LogMessage("Выбранные категории:");
-            LogMessage(
-                $"Трубы: " +
-                $"PipeAccessory={IncludePipeAccessory}, " +
-                $"PipeFitting={IncludePipeFitting}, " +
-                $"PlumbingFixtures={IncludePlumbingFixtures}, " +
-                $"PipeCurves={IncludePipeCurves}, " +
-                $"PipeInsulations={IncludePipeInsulations}");
+            if (exportMySql)
+            {
+                LogMessage("Выбранные категории:");
+                LogMessage(
+                    $"Трубы: " +
+                    $"PipeAccessory={IncludePipeAccessory}, " +
+                    $"PipeFitting={IncludePipeFitting}, " +
+                    $"PlumbingFixtures={IncludePlumbingFixtures}, " +
+                    $"PipeCurves={IncludePipeCurves}, " +
+                    $"PipeInsulations={IncludePipeInsulations}");
 
-            LogMessage(
-                $"Воздуховоды: " +
-                $"DuctCurves={IncludeDuctCurves}, " +
-                $"MechanicalEquipment={IncludeMechanicalEquipment}, " +
-                $"DuctTerminal={IncludeDuctTerminal}, " +
-                $"DuctAccessory={IncludeDuctAccessory}, " +
-                $"DuctInsulations={IncludeDuctInsulations}, " +
-                $"DuctFitting={IncludeDuctFitting}");
+                LogMessage(
+                    $"Воздуховоды: " +
+                    $"DuctCurves={IncludeDuctCurves}, " +
+                    $"MechanicalEquipment={IncludeMechanicalEquipment}, " +
+                    $"DuctTerminal={IncludeDuctTerminal}, " +
+                    $"DuctAccessory={IncludeDuctAccessory}, " +
+                    $"DuctInsulations={IncludeDuctInsulations}, " +
+                    $"DuctFitting={IncludeDuctFitting}");
+            }
 
             StatusMessage = "Экспорт в процессе...";
             ProgressDetail = "Подготовка данных...";
@@ -514,91 +569,136 @@ namespace FamilyTransfer.ViewModels
             ProgressValue = 0;
             ProgressText = "0%";
 
-            Stopwatch stopwatchTotal =
-                Stopwatch.StartNew();
+            ExcelExportInfo = exportExcel
+                ? "Ожидание формирования спецификации Excel..."
+                : "Экспорт спецификации Excel отключён.";
 
-            bool wasCancelled = false;
-            bool exportSucceeded = false;
+            Stopwatch stopwatchTotal = Stopwatch.StartNew();
+
+            bool mysqlFinished = false;
+            bool mysqlWritten = false;
+            bool excelStarted = false;
+            bool excelSaved = false;
+            string mysqlResult = exportMySql
+                ? "Экспорт в MySQL ещё не завершён."
+                : "Экспорт данных Revit в MySQL отключён.";
 
             try
             {
-                await Task.Run(() => ExportData(_cancellationTokenSource.Token), _cancellationTokenSource.Token);
+                // Получаем только строку из Revit на текущем UI-потоке.
+                // Новый этап Excel не обращается к Revit API из Task.Run.
+                string modelTitle = exportExcel ? _doc.Title : null;
 
-                exportSucceeded = true;
+                if (exportMySql)
+                {
+                    token.ThrowIfCancellationRequested();
+                    mysqlWritten = await Task.Run(
+                        () => ExportData(token, exportExcel), token);
+                    mysqlFinished = true;
 
-                stopwatchTotal.Stop();
+                    // Сохраняем исходную статистику FamilyTransfer.
+                    mysqlResult = (mysqlWritten
+                        ? "Экспорт в MySQL завершён.\n"
+                        : "Экспорт в MySQL не выполнен: нет данных.\n")
+                        + ProgressDetail;
+                }
 
-                LogMessage(
-                    $"Общее время экспорта: " +
-                    $"{stopwatchTotal.Elapsed.TotalSeconds:F2} сек");
+                if (exportExcel)
+                {
+                    token.ThrowIfCancellationRequested();
+                    excelStarted = true;
 
-                StatusMessage = "Экспорт завершён";
-                ProgressDetail = "Экспорт успешно завершён";
+                    UpdateProgress(
+                        exportMySql ? 95 : 10,
+                        "Формирование спецификации Excel...",
+                        "Подготовка Test_ABL, OV11 и файла XLSX");
+
+                    ExcelExportInfo = "Формирование спецификации Excel...";
+
+                    string excelPath = await Task.Run(
+                        () => ExportExcelSpecification(modelTitle, token),
+                        token);
+
+                    excelSaved = true;
+                    ExcelExportInfo = "Спецификация Excel успешно сформирована.\n" +
+                        $"Путь сохранения файла:\n{excelPath}";
+                    LogMessage($"Спецификация Excel успешно сформирована: {excelPath}");
+                }
+
+                StatusMessage = exportMySql && !mysqlWritten
+                    ? (excelSaved ? "Excel сформирован; нет данных Revit для MySQL" : "Нет данных для экспорта")
+                    : "Экспорт завершён";
+                ProgressDetail = mysqlResult;
+                ProgressValue = ProgressMaximum;
                 ProgressText = "100%";
 
-                LogMessage(
-                    "========== ЭКСПОРТ ЗАВЕРШЕН ==========");
+                LogMessage("========== ЭКСПОРТ ЗАВЕРШЕН ==========");
             }
             catch (OperationCanceledException)
             {
-                wasCancelled = true;
-
-                stopwatchTotal.Stop();
-
-                LogMessage(
-                    "Экспорт прерван пользователем");
-
+                LogMessage("Экспорт прерван пользователем");
                 StatusMessage = "Экспорт прерван";
-                ProgressDetail = "Операция отменена";
+                ProgressDetail = mysqlFinished || !exportMySql
+                    ? mysqlResult + "\nОперация отменена."
+                    : "Операция отменена. Часть данных MySQL могла быть сохранена.";
+
+                if (exportExcel && !excelSaved)
+                    ExcelExportInfo = excelStarted
+                        ? "Формирование Excel отменено."
+                        : "Экспорт Excel не запускался: операция отменена.";
 
                 if (Application.Current != null &&
                     Application.Current.Dispatcher != null)
                 {
-                    await Application.Current.Dispatcher
-                        .InvokeAsync(() =>
-                        {
-                            MessageBox.Show(
-                                "Экспорт был прерван пользователем",
-                                "Информация",
-                                MessageBoxButton.OK,
-                                MessageBoxImage.Information);
-                        });
+                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    {
+                        MessageBox.Show(
+                            "Экспорт был прерван пользователем",
+                            "Информация",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                    });
                 }
             }
             catch (Exception ex)
             {
-                stopwatchTotal.Stop();
+                LogMessage("ОШИБКА ЭКСПОРТА: " + ex);
 
-                LogMessage(
-                    "ОШИБКА ЭКСПОРТА: " + ex);
-
-                StatusMessage = "Ошибка экспорта";
-                ProgressDetail = ex.Message;
+                if (excelStarted && !excelSaved)
+                {
+                    StatusMessage = mysqlWritten
+                        ? "MySQL завершён, ошибка Excel"
+                        : "Ошибка экспорта Excel";
+                    ProgressDetail = mysqlResult;
+                    ExcelExportInfo = "Ошибка формирования Excel:\n" + ex.Message;
+                }
+                else
+                {
+                    StatusMessage = "Ошибка экспорта";
+                    ProgressDetail = ex.Message;
+                    if (exportExcel && !excelSaved)
+                        ExcelExportInfo = "Экспорт Excel не запускался из-за ошибки предыдущего этапа.";
+                }
 
                 if (Application.Current != null &&
                     Application.Current.Dispatcher != null)
                 {
-                    await Application.Current.Dispatcher
-                        .InvokeAsync(() =>
-                        {
-                            MessageBox.Show(
-                                "Ошибка при экспорте:\n\n" + ex.Message,
-                                "Ошибка",
-                                MessageBoxButton.OK,
-                                MessageBoxImage.Error);
-                        });
+                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    {
+                        MessageBox.Show(
+                            "Ошибка при экспорте:\n\n" + ex.Message,
+                            "Ошибка",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Error);
+                    });
                 }
             }
             finally
             {
+                stopwatchTotal.Stop();
+                LogMessage($"Общее время экспорта: {stopwatchTotal.Elapsed.TotalSeconds:F2} сек");
+
                 IsIndeterminate = false;
-
-                if (!wasCancelled && exportSucceeded)
-                {
-                    ProgressValue = ProgressMaximum;
-                    ProgressText = "100%";
-                }
-
                 _isExporting = false;
 
                 if (_cancellationTokenSource != null)
@@ -609,10 +709,36 @@ namespace FamilyTransfer.ViewModels
 
                 OnPropertyChanged(nameof(CanStart));
                 OnPropertyChanged(nameof(CanStop));
+                OnPropertyChanged(nameof(CanChangeExportOptions));
+                CommandManager.InvalidateRequerySuggested();
 
-                // Разрешаем следующий автоматический экспорт
+                // Разрешаем следующий автоматический экспорт.
                 App.ExportFinished();
             }
+        }
+
+        // Независимый этап Excel: работает и без выгрузки Revit в MySQL.
+        private string ExportExcelSpecification(
+            string modelTitle, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var blockResolver = new BlockResolver();
+            blockResolver.Load();
+
+            string blockShortCode = BlockResolver.GetBlockShortCode(modelTitle);
+            if (string.IsNullOrWhiteSpace(blockShortCode))
+                throw new InvalidOperationException("Не удалось определить BlockShortCode.");
+
+            string blockInternalGuid = blockResolver.GetBlockInternalGuid(blockShortCode);
+            if (string.IsNullOrWhiteSpace(blockInternalGuid))
+                throw new InvalidOperationException("Не удалось определить BlockInternalGuid.");
+
+            LogMessage($"BlockShortCode для Excel: {blockShortCode}");
+            LogMessage($"BlockInternalGuid для Excel: {blockInternalGuid}");
+
+            return Solver.ExportSpecification(
+                blockShortCode, blockInternalGuid, LogMessage, cancellationToken);
         }
 
         private void StopExport()
@@ -623,7 +749,7 @@ namespace FamilyTransfer.ViewModels
 
         // ========== ОСНОВНОЙ МЕТОД ЭКСПОРТА ДАННЫХ ==========
 
-        private async Task ExportData(CancellationToken cancellationToken)
+        private bool ExportData(CancellationToken cancellationToken, bool excelFollows)
         {
             var stopwatch = new Stopwatch();
             stopwatch.Start();
@@ -637,8 +763,8 @@ namespace FamilyTransfer.ViewModels
                 if (allDocs.Count == 0)
                 {
                     LogMessage(" Нет документов для экспорта!");
-                    UpdateProgress(100, "Нет документов", "Нет документов для экспорта");
-                    return;
+                    UpdateProgress(excelFollows ? 90 : 100, "Нет документов", "Нет документов для экспорта");
+                    return false;
                 }
 
                 // ========== 2. WIP CODE ==========
@@ -699,8 +825,8 @@ namespace FamilyTransfer.ViewModels
                 if (allPipeElements.Count == 0 && allDuctElements.Count == 0)
                 {
                     LogMessage(" Не найдено элементов для экспорта!");
-                    UpdateProgress(100, "Нет элементов", "Нет элементов для экспорта");
-                    return;
+                    UpdateProgress(excelFollows ? 90 : 100, "Нет элементов", "Нет элементов для экспорта");
+                    return false;
                 }
                 // ========== ИНИЦИАЛИЗАЦИЯ BLOCK RESOLVER ==========
                 var blockResolver = new BlockResolver();
@@ -718,7 +844,7 @@ namespace FamilyTransfer.ViewModels
                 LogMessage($"BlockShortCode: {blockShortCode}");
                 string blockInternalGuid = blockResolver.GetBlockInternalGuid(blockShortCode);
                 LogMessage($"BlockInternalGuid: {blockInternalGuid}");
-                              
+
                 // ========== 5. ОБРАБОТКА ПАРАМЕТРОВ ==========
                 UpdateProgress(35, "Обработка параметров труб...", $"Обработка {allPipeElements.Count} трубных элементов");
                 cancellationToken.ThrowIfCancellationRequested();
@@ -755,7 +881,7 @@ namespace FamilyTransfer.ViewModels
                         blockResolver,
                         blockShortCode);
                     LogMessage($"Обработано вентиляционных элементов: {ductData.Count}");
-                }             
+                }
 
                 // ========== 6. КЭШ РОДИТЕЛЕЙ ==========
                 var pipeParentData = new Dictionary<string, FamilyInfo>();
@@ -915,8 +1041,9 @@ namespace FamilyTransfer.ViewModels
                                        $"Всего экспортировано: {pipeData.Count + ductData.Count + pipeEquipment.Count + ductEquipment.Count}\n" +
                                        $"Время экспорта: {stopwatch.Elapsed.TotalSeconds:F2} сек";
 
-                UpdateProgress(100, "Готово!", resultMessage);
+                UpdateProgress(excelFollows ? 90 : 100, "Готово!", resultMessage);
                 LogMessage(resultMessage);
+                return true;
             }
             catch (OperationCanceledException)
             {

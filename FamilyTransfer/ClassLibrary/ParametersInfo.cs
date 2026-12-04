@@ -33,6 +33,8 @@ namespace FamilyTransfer
         public const string FamilyName = "Имя семейства";
         public const string Section = "BDS_BuildingPart"; 
         public const string Part = "BDS_Building"; //корпус 
+        public const string Length = "MEP_Длина"; 
+
 
     }
 }

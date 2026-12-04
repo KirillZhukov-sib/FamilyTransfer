@@ -10,7 +10,10 @@ using System.Collections.Generic;
 using System.Linq;
 using VentilationEquipmentParser;
 using MySql.Data.MySqlClient;
+using System.Reflection;
 
+
+//привести в соответсвие типов данных параметров Size...
 namespace RevitToMySQL
 {
     public static class ParameterProcessor
@@ -68,7 +71,7 @@ namespace RevitToMySQL
                 string funcGroup = GetFuncGroup(resolver);
                 string funcType = GetFuncType(resolver);
                 string modification = GetModification(resolver);
-                string workPressure = GetWorkPressure(resolver);
+                string workPressure = GetWorkPressure(e, resolver);
                 string ductEI = GetDuctEI(resolver);
                 string systemName = GetSystemName(e, resolver);
                 //string size = GetElementSize(e, resolver);
@@ -80,7 +83,7 @@ namespace RevitToMySQL
                 int sortingCode = GetSortingCode(e, systemName, dbCache);
                 string order = MakeOrder(funcGroup, funcType, dbCache);
                 string projectName = GetProjectName(e.Document, mainDoc);
-                
+
                 var item = new FamilyInfo
                 {
                     FamilyName = familyName,
@@ -126,7 +129,6 @@ namespace RevitToMySQL
             return level?.Name ?? "0";
         }
 
-
         //временное решение, перенести загрузку словаря в кэш
         public static Dictionary<string, int> GetPositionsUcode(string DB)
         {
@@ -154,8 +156,6 @@ namespace RevitToMySQL
             }
             return result;
         }
-
-
         private static string GetProjectName(Document elementDoc, Document mainDoc)
         {
             try
@@ -190,7 +190,6 @@ namespace RevitToMySQL
 
             return "Не указано";
         }
-
         private static string GetUcode(Element element, ParameterResolver resolver)
         {
             if (element is Pipe)
@@ -210,27 +209,35 @@ namespace RevitToMySQL
             string ucode = resolver.GetString(ParametersInfo.UCode);
             return !string.IsNullOrEmpty(ucode) ? ucode : "-";
         }
-
         private static string GetFuncGroup(ParameterResolver resolver)
         {
             string value = resolver.GetString(ParametersInfo.FuncGroup);
             return !string.IsNullOrEmpty(value) ? value : "-";
         }
-
         private static string GetFuncType(ParameterResolver resolver)
         {
             string value = resolver.GetString(ParametersInfo.FuncType);
             return !string.IsNullOrEmpty(value) ? value : "-";
         }
-
         private static string GetModification(ParameterResolver resolver)
         {
             string value = resolver.GetString(ParametersInfo.Modification);
             return !string.IsNullOrEmpty(value) ? value : "-";
         }
-
-        private static string GetWorkPressure(ParameterResolver resolver)
+        private static string GetWorkPressure(Element element, ParameterResolver resolver)
         {
+            if (element is PipeInsulation)
+            {
+                Parameter pipesizeParam = element.get_Parameter(BuiltInParameter.RBS_PIPE_CALCULATED_SIZE);
+
+                string pipesize = pipesizeParam != null && pipesizeParam.StorageType == StorageType.String
+                                  && !string.IsNullOrEmpty(pipesizeParam.AsString())
+                                      ? pipesizeParam.AsString()
+                                      : "-";
+
+                return pipesize;
+            }               
+
             string value = resolver.GetString(ParametersInfo.WorkPressureNominal);
             return !string.IsNullOrEmpty(value) ? value : "-";
         }
@@ -271,11 +278,11 @@ namespace RevitToMySQL
 
                 if (e is Pipe)
                 {
-                    double outerDiam = e.LookupParameter("Внешний диаметр")?.AsDouble() is double outerInFeet
+                    double outerDiam = e.LookupParameter(ParametersInfo.OuterDiameter)?.AsDouble() is double outerInFeet
                         ? UnitUtils.ConvertFromInternalUnits(outerInFeet, DisplayUnitType.DUT_MILLIMETERS)
                         : double.NaN;
 
-                    double innerDiam = e.LookupParameter("Внутренний диаметр")?.AsDouble() is double innerInFeet
+                    double innerDiam = e.LookupParameter(ParametersInfo.InnerDiameter)?.AsDouble() is double innerInFeet
                         ? UnitUtils.ConvertFromInternalUnits(innerInFeet, DisplayUnitType.DUT_MILLIMETERS)
                         : double.NaN;
 
@@ -449,7 +456,15 @@ namespace RevitToMySQL
                     return param?.AsString() ?? "-";
                 }
 
-                if (e is DuctInsulation || e is PipeInsulation)
+                if (e is PipeInsulation)
+                {
+                    double thicknessInMm = e.get_Parameter(BuiltInParameter.RBS_INSULATION_THICKNESS_FOR_PIPE)?.AsDouble() is double thickness
+                        ? UnitUtils.ConvertFromInternalUnits(thickness, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+
+                    return !double.IsNaN(thicknessInMm) ? $"{thicknessInMm}" : "-";
+                }
+                if (e is DuctInsulation)
                 {
                     double thicknessInMm = e.get_Parameter(BuiltInParameter.RBS_INSULATION_THICKNESS_FOR_DUCT)?.AsDouble() is double thickness
                         ? UnitUtils.ConvertFromInternalUnits(thickness, DisplayUnitType.DUT_MILLIMETERS)
@@ -464,7 +479,6 @@ namespace RevitToMySQL
             }
             return "-";
         }
-
         //private static string GetElementSize(Element e, ParameterResolver resolver)
         //{
         //    if (e == null) return "-";
@@ -534,8 +548,7 @@ namespace RevitToMySQL
         private static string GetElementAmount(Element e, ParameterResolver resolver)
         {
             if (e == null) return "-";
-
-            try 
+            try
             {
                 if (e is Pipe || e is Duct)
                 {
@@ -547,7 +560,18 @@ namespace RevitToMySQL
                     }
                     return "-";
                 }
-                if (e is PipeInsulation || e is DuctInsulation)
+                //убрать костыль, сделать правильный подсчет изоляции на отводах \|/ 
+                if (e is PipeInsulation)
+                {
+                    Parameter length = e.get_Parameter(BuiltInParameter.CURVE_ELEM_LENGTH);
+                    if (length != null && length.HasValue && Math.Abs(length.AsDouble()) > 1e-6)
+                    {
+                        double lengthInMeters = UnitUtils.ConvertFromInternalUnits(length.AsDouble(), DisplayUnitType.DUT_METERS);
+                        return lengthInMeters.ToString("F2");
+                    }
+                    return "0";
+                }
+                if (e is DuctInsulation)
                 {
                     Parameter areaParam = e.get_Parameter(BuiltInParameter.RBS_CURVE_SURFACE_AREA);
                     if (areaParam != null && areaParam.HasValue && Math.Abs(areaParam.AsDouble()) > 1e-6)
@@ -556,6 +580,18 @@ namespace RevitToMySQL
                         return areaInSquareMeters.ToString("F2");
                     }
                     return "-";
+                }
+                //убрать костыль, сделать более гибко и универсально для Изгибов \|/
+                if (e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_PipeFitting)
+                {
+                    Parameter lengthParam = e.LookupParameter(ParametersInfo.Length);
+                    if (lengthParam == null || 
+                        lengthParam.StorageType != StorageType.Double
+                        || !lengthParam.HasValue)
+                        return "1";
+
+                    double lengthInMeters = UnitUtils.ConvertFromInternalUnits(lengthParam.AsDouble(), DisplayUnitType.DUT_METERS);
+                    return lengthInMeters.ToString("F2");
                 }
                 return "1";
             }
@@ -573,7 +609,7 @@ namespace RevitToMySQL
             {
                 int? groupOrder = dbCache.GetFuncGroupOrder(funcGroup ?? "");
                 int? typeOrder = dbCache.GetFuncTypeOrder(funcType ?? "");
-                 
+
                 string groupOrderStr = groupOrder.HasValue ? groupOrder.Value.ToString("D2") : "00";
                 string typeOrderStr = typeOrder.HasValue ? typeOrder.Value.ToString("D2") : "00";
 
@@ -607,7 +643,7 @@ namespace RevitToMySQL
                 }
             }
             catch
-            { 
+            {
                 return 0;
             }
             return 0;

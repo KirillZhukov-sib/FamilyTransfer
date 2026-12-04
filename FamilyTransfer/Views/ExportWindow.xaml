@@ -77,6 +77,8 @@
                 <RowDefinition Height="Auto"/>
                 <!-- Информация (растягивается) -->
                 <RowDefinition Height="Auto"/>
+                <!-- Выбор вида экспорта -->
+                <RowDefinition Height="Auto"/>
                 <!-- Кнопки Старт/Стоп -->
                 <RowDefinition Height="Auto"/>
                 <!-- Прогресс бар -->
@@ -93,10 +95,11 @@
             </Border>
 
             <!-- Информация (растягивается) -->
-            <GroupBox Grid.Row="1" Header="Информация" Margin="0,0,0,5">
+            <GroupBox Grid.Row="1" Header="Информация" Margin="0,0,0,5" MaxHeight="280">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <Grid Margin="5">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
@@ -116,12 +119,33 @@
                                        Foreground="#8B6914" 
                                        TextWrapping="Wrap"/>
                         </Border>
+
+                        <!-- Результат формирования Excel -->
+                        <Border Grid.Row="5" Background="#F1F5F9"
+                                CornerRadius="3" Padding="8" Margin="0,5,0,0">
+                            <TextBlock Text="{Binding ExcelExportInfo}"
+                                       FontSize="12"
+                                       Foreground="#2C3E50"
+                                       TextWrapping="Wrap"/>
+                        </Border>
                     </Grid>
                 </ScrollViewer>
             </GroupBox>
 
+            <!-- Выбор вида экспорта -->
+            <StackPanel Grid.Row="2" Margin="5,5,0,5">
+                <CheckBox Content="Экспортировать данные в БД MySQL"
+                          IsChecked="{Binding ExportToMySql, Mode=TwoWay}"
+                          IsEnabled="{Binding CanChangeExportOptions}"
+                          FontWeight="SemiBold" Foreground="#2C3E50"/>
+                <CheckBox Content="Экспортировать спецификацию в Excel"
+                          IsChecked="{Binding ExportToExcel, Mode=TwoWay}"
+                          IsEnabled="{Binding CanChangeExportOptions}"
+                          FontWeight="SemiBold" Foreground="#2C3E50"/>
+            </StackPanel>
+
             <!-- Кнопки Старт/Стоп -->
-            <StackPanel Grid.Row="2" Orientation="Horizontal" 
+            <StackPanel Grid.Row="3" Orientation="Horizontal" 
                         HorizontalAlignment="Left" 
                         VerticalAlignment="Center"
                         Margin="0,5,0,5">
@@ -139,7 +163,7 @@
             </StackPanel>
 
             <!-- Прогресс бар -->
-            <Grid Grid.Row="3" Margin="0,5,0,0">
+            <Grid Grid.Row="4" Margin="0,5,0,0">
                 <ProgressBar Value="{Binding ProgressValue}" 
                              Maximum="{Binding ProgressMaximum}"
                              IsIndeterminate="{Binding IsIndeterminate}"
