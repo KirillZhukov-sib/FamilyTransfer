@@ -81,7 +81,7 @@ namespace RevitToMySQL
                 //решение по размеру с костылем для pos 73 \|/
                 string size = GetElementSize(e, posId);
                 //string size = GetElementSize(e);
-                
+
                 string amount = GetElementAmount(e, resolver);
                 //string Level = DensityAnalyzer.GetOverallBoundingBox(e);
                 var sectionInfo = sectionCache.GetSectionAndPartForElement(e);
@@ -228,7 +228,7 @@ namespace RevitToMySQL
         {
             string value = resolver.GetString(ParametersInfo.Modification);
             if (string.IsNullOrEmpty(value))
-                return "-";            
+                return "-";
             if (value.Length >= 2 && value.StartsWith("[") && value.EndsWith("]"))
             {
                 value = value.Substring(1, value.Length - 2);
@@ -238,7 +238,7 @@ namespace RevitToMySQL
             //    string value = resolver.GetString(ParametersInfo.Modification);
             //    return !string.IsNullOrEmpty(value) ? value : "-";
 
-        }       
+        }
         private static string GetWorkPressure(Element element, ParameterResolver resolver)
         {
             //обработка изоляции трубопроводов с учетом указания "нет" в давлении
@@ -301,11 +301,9 @@ namespace RevitToMySQL
                     }
 
                     // Переводим диаметры из футов в миллиметры
-                    double outerDiam = UnitUtils.ConvertFromInternalUnits(
-                        outerParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
+                    double outerDiam = UnitUtils.ConvertFromInternalUnits(outerParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
 
-                    double innerDiam = UnitUtils.ConvertFromInternalUnits(
-                        innerParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
+                    double innerDiam = UnitUtils.ConvertFromInternalUnits(innerParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
 
                     // Проверяем корректность диаметров
                     if (double.IsNaN(outerDiam) ||
@@ -329,15 +327,13 @@ namespace RevitToMySQL
                         return "-";
 
                     // Если наружный диаметр больше 60 мм
-                    if (outerDiam > 60)
-                    {
-                        return FormattableString.Invariant(
-                            $"\u2300{outerDiam:0.##}x{wallThickness:0.##}");
-                    }
+                    //if (outerDiam > 60)
+                    //{
+                    //    return FormattableString.Invariant($"\u2300{outerDiam:0.##}x{wallThickness:0.##}");
+                    //}
 
                     // Получаем расчётный размер трубы
-                    Parameter sizeParam = e.get_Parameter(
-                        BuiltInParameter.RBS_CALCULATED_SIZE);
+                    Parameter sizeParam = e.get_Parameter(BuiltInParameter.RBS_CALCULATED_SIZE);
 
                     if (sizeParam == null ||
                         sizeParam.StorageType != StorageType.String ||
@@ -655,7 +651,7 @@ namespace RevitToMySQL
                 if (e.Category?.Id.IntegerValue == (int)BuiltInCategory.OST_PipeFitting)
                 {
                     Parameter lengthParam = e.LookupParameter(ParametersInfo.Length);
-                    if (lengthParam == null || 
+                    if (lengthParam == null ||
                         lengthParam.StorageType != StorageType.Double
                         || !lengthParam.HasValue)
                         return "1";

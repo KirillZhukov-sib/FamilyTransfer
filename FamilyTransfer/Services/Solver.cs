@@ -65,7 +65,7 @@ namespace FamilyTransfer.Services
 
             cancellationToken.ThrowIfCancellationRequested();
             outputDirectory = ValidateExcelDirectory(outputDirectory);
-            WriteLog(log, "Solver: OV11-CASE + PERF-01 + ABL-CLEAR-01 + ABL-MATCH-03 + INSULATION-DESC-01 + MOD-NONE-01 + PIPE-SIZE-01");
+            WriteLog(log, "Solver: OV11-CASE + PERF-01 + ABL-CLEAR-01 + ABL-MATCH-03 + INSULATION-DESC-01 + MOD-NONE-01 + PIPE-SIZE-01 + ORDER51-SIZE-01 + ABL-FIRST-MATCH-01");
             WriteLog(log, $"Solver DLL: {typeof(Solver).Assembly.Location}");
             WriteLog(log, $"Solver MVID: {typeof(Solver).Module.ModuleVersionId}");
             WriteLog(log, $"Папка сохранения Excel: {outputDirectory}");
@@ -505,7 +505,7 @@ namespace FamilyTransfer.Services
             int matchedExact = 0;
             int missingPosition = 0;
             int missingExact = 0;
-            int ambiguousMatch = 0;
+            int multipleExactMatches = 0;
             int loggedMatchWarnings = 0;
             const int maxMatchWarnings = 10;
 
@@ -605,11 +605,12 @@ namespace FamilyTransfer.Services
             LogSpecStep("Справочник наименований и единиц");
 
             // ============================================================
-            // 3. Словарь дюймовых размеров
-            // pipe_armature_model -> pipe_size_inches
+            // 3. Справочники размеров арматуры
+            // pipe_armature_model -> pipe_size_inches / pipe_armature_size
             // ============================================================
 
             var sizeLookup = new Dictionary<int, string>();
+            var armatureSizeLookup = new Dictionary<int, HashSet<string>>();
 
             using (var conn = new MySqlConnection(ov11ConnStr))
             {
@@ -617,7 +618,8 @@ namespace FamilyTransfer.Services
 
                 string query = @"
             SELECT pipe_armature_model,
-                   pipe_size_inches
+                   pipe_size_inches,
+                   pipe_armature_size
             FROM DBEDEQU.sup_Equip_pipes_sizes
             WHERE pipe_armature_model > 0;";
 
@@ -627,11 +629,25 @@ namespace FamilyTransfer.Services
 
                     while (reader.Read())
                     {
-                        if (reader.IsDBNull(0) || reader.IsDBNull(1))
+                        if (reader.IsDBNull(0))
                             continue;
 
                         int key = reader.GetInt32(0);
 
+                        // Загружаем обычные размеры независимо от наличия дюймовых.
+                        string armatureSize = ReadString(reader, 2).Trim();
+                        if (!string.IsNullOrWhiteSpace(armatureSize))
+                        {
+                            if (!armatureSizeLookup.TryGetValue(key, out var armatureSizes))
+                            {
+                                armatureSizes = new HashSet<string>(StringComparer.Ordinal);
+                                armatureSizeLookup.Add(key, armatureSizes);
+                            }
+
+                            armatureSizes.Add(armatureSize);
+                        }
+
+                        // Прежняя обработка дюймовых размеров.
                         string inches = ReadString(reader, 1).Trim();
 
                         if (string.IsNullOrWhiteSpace(inches))
@@ -650,7 +666,8 @@ namespace FamilyTransfer.Services
                 }
             }
 
-            LogSpecStep("Справочник дюймовых размеров");
+            WriteLog(log, $"Справочник pipe_armature_size: моделей загружено: {armatureSizeLookup.Count}");
+            LogSpecStep("Справочники обычных и дюймовых размеров");
 
             // ============================================================
             // 4. Синхронизация OV11 с OV1
@@ -682,7 +699,8 @@ namespace FamilyTransfer.Services
                    `Size`,
                    Modification,
                    WorkPressure,
-                   WipCode
+                   WipCode,
+                   `Order`
             FROM testovk.OV11;";
 
                     using (var cmd = new MySqlCommand(
@@ -694,6 +712,7 @@ namespace FamilyTransfer.Services
                             ulong rowId = reader.GetUInt64(0);
 
                             string wipCode = ReadString(reader, 5);
+                            string order = ReadString(reader, 6).Trim();
 
                             // Если PositionID отсутствует
 
@@ -769,31 +788,33 @@ namespace FamilyTransfer.Services
                                         string.Equals(x.Size, matchSize, StringComparison.Ordinal) &&
                                         string.Equals(x.Modification, matchModification, StringComparison.Ordinal) &&
                                         string.Equals(x.WorkPressure, matchPressure, StringComparison.Ordinal))
-                                    .Select(x => (Man: x.Man, Art: x.Art))
-                                    .Distinct()
-                                    .Take(2)
                                     .ToList();
 
-                                if (matches.Count == 1)
+                                if (matches.Count > 0)
                                 {
+                                    // Записи Test_ABL загружены в порядке ORDER BY id.
+                                    // При нескольких точных совпадениях берём первое,
+                                    // в том числе если производитель и артикул одинаковы.
                                     man = matches[0].Man;
                                     art = matches[0].Art;
                                     matchedExact++;
+
+                                    if (matches.Count > 1)
+                                    {
+                                        multipleExactMatches++;
+                                        // Предупреждения о нескольких совпадениях не ограничиваем.
+                                        WriteLog(log,
+                                            $"ВНИМАНИЕ: Test_ABL: найдено несколько точных совпадений ({matches.Count}). " +
+                                            $"RowId = {rowId}, PositionID = {posId}, WipCode = '{wipCode}', " +
+                                            $"Size = '{size}', MatchSize = '{matchSize}', Modification = '{modification}', WorkPressure = '{workPressure}'. " +
+                                            $"Выбрана первая запись по id: производитель = '{man}', артикул = '{art}'.");
+                                    }
                                 }
-                                else if (matches.Count == 0)
+                                else
                                 {
                                     missingExact++;
                                     LogMatchWarning(
                                         $"Test_ABL: не найдено совпадение по Size, Modification и WorkPressure. " +
-                                        $"RowId = {rowId}, PositionID = {posId}, " +
-                                        $"Size = '{size}', MatchSize = '{matchSize}', Modification = '{modification}', WorkPressure = '{workPressure}'.");
-                                }
-                                else
-                                {
-                                    // Не выбираем произвольно из конфликтующих артикулов.
-                                    ambiguousMatch++;
-                                    LogMatchWarning(
-                                        $"Test_ABL: неоднозначный производитель или артикул. " +
                                         $"RowId = {rowId}, PositionID = {posId}, " +
                                         $"Size = '{size}', MatchSize = '{matchSize}', Modification = '{modification}', WorkPressure = '{workPressure}'.");
                                 }
@@ -882,8 +903,47 @@ namespace FamilyTransfer.Services
                                     }
                                 }
 
+                                // Для Order с префиксом 51 подставляем размер из справочника.
+                                // Исходный Size и подбор артикулов не изменяем.
+                                // Изоляция с двумя уже обработанными токенами сюда не попадает.
+                                string displaySize = size;
+
+                                if (order.StartsWith("51", StringComparison.Ordinal) &&
+                                    desc.Contains("$size$"))
+                                {
+                                    if (int.TryParse(
+                                            size.Trim(),
+                                            NumberStyles.Integer,
+                                            CultureInfo.InvariantCulture,
+                                            out int armatureModel) &&
+                                        armatureSizeLookup.TryGetValue(
+                                            armatureModel, out var armatureSizes))
+                                    {
+                                        if (armatureSizes.Count == 1)
+                                        {
+                                            displaySize = armatureSizes.Single();
+                                        }
+                                        else
+                                        {
+                                            WriteLog(log,
+                                                $"Order 51: неоднозначный pipe_armature_size. " +
+                                                $"RowId = {rowId}, WipCode = {wipCode}, " +
+                                                $"Order = {order}, Size = '{size}'. " +
+                                                "Использован исходный Size.");
+                                        }
+                                    }
+                                    else
+                                    {
+                                        WriteLog(log,
+                                            $"Order 51: не найден pipe_armature_size. " +
+                                            $"RowId = {rowId}, WipCode = {wipCode}, " +
+                                            $"Order = {order}, Size = '{size}'. " +
+                                            "Использован исходный Size.");
+                                    }
+                                }
+
                                 desc = desc
-                                    .Replace("$size$", size)
+                                    .Replace("$size$", displaySize)
                                     .Replace("$modification$", modification)
                                     .Replace("$nominal_pressure$", workPressure)
                                     .Replace("$size_inches$", sizeInches);
@@ -906,11 +966,11 @@ namespace FamilyTransfer.Services
                     WriteLog(log, $"Test_ABL: подобрано по Size, Modification и WorkPressure: {matchedExact}");
                     WriteLog(log, $"Test_ABL: PositionID отсутствует или не найден: {missingPosition}");
                     WriteLog(log, $"Test_ABL: нет точного совпадения: {missingExact}");
-                    WriteLog(log, $"Test_ABL: неоднозначных совпадений: {ambiguousMatch}");
-                    if (missingExact + ambiguousMatch > loggedMatchWarnings)
+                    WriteLog(log, $"Test_ABL: строк OV11 с несколькими точными совпадениями (выбрана первая запись): {multipleExactMatches}");
+                    if (missingExact > loggedMatchWarnings)
                     {
                         WriteLog(log, $"Test_ABL: дополнительные предупреждения не выведены: " +
-                            $"{missingExact + ambiguousMatch - loggedMatchWarnings}");
+                            $"{missingExact - loggedMatchWarnings}");
                     }
                     WriteLog(log, "============================================");
 
@@ -1471,8 +1531,26 @@ namespace FamilyTransfer.Services
                             string wipCode =
                                 ReadString(reader, 9).Trim();
 
-                            string size =
-                                ReadString(reader, 10).Trim();
+                            string size = ReadString(reader, 10).Trim();
+
+                            // Исключаем из Excel изоляцию с некорректным
+                            // размером трубопровода.
+                            if (positionId == 208 || positionId == 209)
+                            {
+                                int slashIndex = size.IndexOf('/');
+
+                                if (slashIndex <= 0)
+                                    continue;
+
+                                string pipeDiameter = size.Substring(0, slashIndex).Trim();
+
+                                if (!System.Text.RegularExpressions.Regex.IsMatch(
+                                    pipeDiameter, @"\A[0-9]{2,3}\z"))
+                                {
+                                    continue;
+                                }
+                            }
+
 
                             // ----------------------------------------------------
                             // Проверяем необходимость экспорта элемента
