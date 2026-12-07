@@ -18,6 +18,7 @@ namespace FamilyTransfer
         public const string FireResistance = "Огнестойкость";
         public const string Diameter1 = "MEP_Диаметр 1";
         public const string Diameter2 = "MEP_Диаметр 2";
+        public const string Diameter3 = "MEP_Диаметр 3";
         public const string WorkPressureNominal = "MEP_Давление номинальное (текст)";
         public const string OuterDiameter = "Внешний диаметр";
         public const string InnerDiameter = "Внутренний диаметр";

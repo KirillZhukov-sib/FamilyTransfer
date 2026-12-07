@@ -152,8 +152,7 @@ namespace FamilyTransfer
 
                 if (_exportExternalEvent == null)
                 {
-                    Log(
-                        "ExternalEvent не инициализирован");
+                    Log("ExternalEvent не инициализирован");
                     return;
                 }
 
@@ -162,16 +161,14 @@ namespace FamilyTransfer
                 ExternalEventRequest request =
                     _exportExternalEvent.Raise();
 
-                Log(
-                    "ExternalEvent отправлен. Результат: "
+                Log("ExternalEvent отправлен. Результат: "
                     + request);
             }
             catch (Exception ex)
             {
                 _exportInProgress = false;
 
-                Log(
-                    "Ошибка OnDocumentSynchronized: "
+                Log("Ошибка OnDocumentSynchronized: "
                     + ex);
             }
         }
@@ -180,8 +177,7 @@ namespace FamilyTransfer
         {
             _exportInProgress = false;
 
-            Log(
-                "Автоматический экспорт завершён");
+            Log("Автоматический экспорт завершён");
         }
 
         public static void Log(string message)

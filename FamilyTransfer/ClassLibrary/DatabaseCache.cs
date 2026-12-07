@@ -185,10 +185,20 @@ namespace RevitToMySQL
                             subEquipmentList = new List<SubEquipment>();
                             map[key] = subEquipmentList;
                         }
+
+                        // решение для обработки []
+                        string modification = reader.IsDBNull(3) ? "" : reader.GetString(3);
+                        if (modification.Length >= 2 &&
+                            modification.StartsWith("[") &&
+                            modification.EndsWith("]"))
+                        {
+                            modification = modification.Substring(1, modification.Length - 2);
+                        }
+
                         var subEq = new SubEquipment
                         {
                             Ucode = reader.IsDBNull(2) ? "" : reader.GetString(2),
-                            Modification = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                            Modification = modification,
                             WorkPressure = reader.IsDBNull(4) ? "" : reader.GetString(4),
                             Size = reader.IsDBNull(5) ? null : reader.GetString(5),
                             Amount = reader.IsDBNull(6) ? null : reader.GetString(6),

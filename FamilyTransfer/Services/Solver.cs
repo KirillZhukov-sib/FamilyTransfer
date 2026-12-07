@@ -65,6 +65,9 @@ namespace FamilyTransfer.Services
 
             cancellationToken.ThrowIfCancellationRequested();
             outputDirectory = ValidateExcelDirectory(outputDirectory);
+            WriteLog(log, "Solver: OV11-CASE + PERF-01 + ABL-CLEAR-01 + ABL-MATCH-03 + INSULATION-DESC-01 + MOD-NONE-01 + PIPE-SIZE-01");
+            WriteLog(log, $"Solver DLL: {typeof(Solver).Assembly.Location}");
+            WriteLog(log, $"Solver MVID: {typeof(Solver).Module.ModuleVersionId}");
             WriteLog(log, $"Папка сохранения Excel: {outputDirectory}");
             log?.Invoke("Получение волны и индекса бренд-листа...");
 
@@ -92,7 +95,7 @@ namespace FamilyTransfer.Services
 
             cancellationToken.ThrowIfCancellationRequested();
             log?.Invoke("Запись адресного бренд-листа в Test_ABL...");
-            InsertData("testovk", addressBrandList);
+            InsertData("testovk", addressBrandList, log);
 
             cancellationToken.ThrowIfCancellationRequested();
             log?.Invoke("Синхронизация OV1/OV11 и подготовка спецификации...");
@@ -389,15 +392,22 @@ namespace FamilyTransfer.Services
         #endregion
 
         #region 5. Занесение адресного бренд листа в таблицу MYSQL
-        public static void InsertData(string DB, List<AdressBrendListElements> abl)
-
+        public static void InsertData(string DB, List<AdressBrendListElements> abl, Action<string> log = null)
         {
+            int deletedCount = 0;
+            int insertedCount = 0;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             string connstring = MakeConnectionString(DB);
 
             using (MySqlConnection conn = new MySqlConnection(connstring))
             {
                 conn.Open();
-                string query = @"INSERT INTO testovk.Test_ABL
+                // Очистка и запись — одна транзакция.
+                using (var transaction = conn.BeginTransaction())
+                {
+                    deletedCount = ClearTestABL(conn, transaction);
+
+                    string query = @"INSERT INTO testovk.Test_ABL
                             (GUID, 
                             pipes_manufacturer,
                             pipes_article,
@@ -414,28 +424,65 @@ namespace FamilyTransfer.Services
                             @pipes_modification,
                             @pipes_workpressure)";
 
-                foreach (var a in abl)
-                {
-                    using (MySqlCommand cmd = new MySqlCommand(query, conn))
+                    foreach (var a in abl)
                     {
-                        cmd.Parameters.AddWithValue("@guid", a.GUID ?? 0);
-                        cmd.Parameters.AddWithValue("@pipes_manufacturer", a.pipes_manufacturer ?? "");
-                        cmd.Parameters.AddWithValue("@pipes_article", a.pipes_article ?? "");
-                        cmd.Parameters.AddWithValue("@pipes_position_id", a.pipes_position_id ?? 0);
-                        cmd.Parameters.AddWithValue("@pipes_size", a.pipes_size ?? "");
-                        cmd.Parameters.AddWithValue("@pipes_modification", a.pipes_modification ?? "");
-                        cmd.Parameters.AddWithValue("@pipes_workpressure", a.pipes_workpressure ?? "");
-                        cmd.ExecuteNonQuery();
+                        using (MySqlCommand cmd = new MySqlCommand(query, conn, transaction))
+                        {
+                            cmd.Parameters.AddWithValue("@guid", a.GUID ?? 0);
+                            cmd.Parameters.AddWithValue("@pipes_manufacturer", a.pipes_manufacturer ?? "");
+                            cmd.Parameters.AddWithValue("@pipes_article", a.pipes_article ?? "");
+                            cmd.Parameters.AddWithValue("@pipes_position_id", a.pipes_position_id ?? 0);
+                            cmd.Parameters.AddWithValue("@pipes_size", a.pipes_size ?? "");
+                            cmd.Parameters.AddWithValue("@pipes_modification", a.pipes_modification ?? "");
+                            cmd.Parameters.AddWithValue("@pipes_workpressure", a.pipes_workpressure ?? "");
+                            insertedCount += cmd.ExecuteNonQuery();
+                        }
                     }
+
+                    transaction.Commit();
                 }
             }
 
+            timer.Stop();
+            WriteLog(log, $"Test_ABL: удалено старых записей: {deletedCount}");
+            WriteLog(log, $"Test_ABL: добавлено актуальных записей: {insertedCount}");
+            WriteLog(log, $"[PERF ABL] Очистка и запись Test_ABL: {timer.Elapsed.TotalSeconds:F3} сек.");
+        }
+
+        private static int ClearTestABL(MySqlConnection conn, MySqlTransaction transaction)
+        {
+            using (var cmd = new MySqlCommand(
+                "DELETE FROM testovk.Test_ABL;", conn, transaction))
+            {
+                return cmd.ExecuteNonQuery();
+            }
         }
         #endregion
+
+        // Извлекаем первое число из Size: диаметр без символа ⌀ и толщины стенки.
+        // Поддерживаем старый формат, целые и дробные диаметры.
+        private static string GetDiameter(string size)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(
+                size ?? "", @"^\s*(?:⌀\s*)?([0-9]+(?:[.,][0-9]+)?)");
+
+            return match.Success
+                ? match.Groups[1].Value.Replace(',', '.')
+                : "";
+        }
 
         #region 6. Подготовка БД спеки в mysql для выгрузки в xlsx     
         public static void SpecFiller(string ov11ConnStr, string testAblConnStr, Action<string> log = null)
         {
+            var specStepTimer = System.Diagnostics.Stopwatch.StartNew();
+
+            void LogSpecStep(string name)
+            {
+                specStepTimer.Stop();
+                WriteLog(log, $"[PERF OV11] {name}: {specStepTimer.Elapsed.TotalSeconds:F3} сек.");
+                specStepTimer.Restart();
+            }
+
             // Безопасное получение строкового значения из БД
             string ReadString(MySqlDataReader reader, int index)
             {
@@ -450,7 +497,27 @@ namespace FamilyTransfer.Services
             // 1. Словарь производителей и артикулов из Test_ABL
             // ============================================================
 
-            var lookup = new Dictionary<int, (string Man, string Art)>();
+            // Храним все записи по PositionID, а не только первую.
+            var lookup = new Dictionary<int, List<(
+                string Man, string Art, string Size, string Modification, string WorkPressure)>>();
+
+            int matchedSingle = 0;
+            int matchedExact = 0;
+            int missingPosition = 0;
+            int missingExact = 0;
+            int ambiguousMatch = 0;
+            int loggedMatchWarnings = 0;
+            const int maxMatchWarnings = 10;
+
+            void LogMatchWarning(string message)
+            {
+                // Ограничиваем объём диагностики, чтобы не переполнять лог.
+                if (loggedMatchWarnings < maxMatchWarnings)
+                {
+                    WriteLog(log, message);
+                    loggedMatchWarnings++;
+                }
+            }
 
             using (var conn = new MySqlConnection(testAblConnStr))
             {
@@ -459,7 +526,10 @@ namespace FamilyTransfer.Services
                 string query = @"
             SELECT pipes_position_id,
                    pipes_manufacturer,
-                   pipes_article
+                   pipes_article,
+                   pipes_size,
+                   pipes_modification,
+                   pipes_workpressure
             FROM testovk.Test_ABL
             ORDER BY id;";
 
@@ -474,16 +544,24 @@ namespace FamilyTransfer.Services
 
                         int key = reader.GetInt32(0);
 
-                        if (!lookup.ContainsKey(key))
+                        if (!lookup.TryGetValue(key, out var variants))
                         {
-                            lookup[key] = (
-                                ReadString(reader, 1),
-                                ReadString(reader, 2)
-                            );
+                            variants = new List<(
+                                string Man, string Art, string Size, string Modification, string WorkPressure)>();
+                            lookup.Add(key, variants);
                         }
+
+                        variants.Add((
+                            ReadString(reader, 1),
+                            ReadString(reader, 2),
+                            ReadString(reader, 3).Trim(),
+                            ReadString(reader, 4).Trim(),
+                            ReadString(reader, 5).Trim()));
                     }
                 }
             }
+
+            LogSpecStep("Чтение Test_ABL");
 
             // ============================================================
             // 2. Словарь наименований и единиц измерения
@@ -523,6 +601,8 @@ namespace FamilyTransfer.Services
                     }
                 }
             }
+
+            LogSpecStep("Справочник наименований и единиц");
 
             // ============================================================
             // 3. Словарь дюймовых размеров
@@ -570,6 +650,8 @@ namespace FamilyTransfer.Services
                 }
             }
 
+            LogSpecStep("Справочник дюймовых размеров");
+
             // ============================================================
             // 4. Синхронизация OV11 с OV1
             // ============================================================
@@ -583,6 +665,7 @@ namespace FamilyTransfer.Services
                 {
 
                     RefreshOv11(conn, transaction, log);
+                    LogSpecStep("Подключение и синхронизация OV1 → OV11");
 
                     // RowId имеет тип BIGINT UNSIGNED, поэтому используем ulong
 
@@ -616,6 +699,7 @@ namespace FamilyTransfer.Services
 
                             if (reader.IsDBNull(1))
                             {
+                                missingPosition++;
                                 toUpdate.Add((
                                     rowId,
                                     "не найдено",
@@ -639,10 +723,80 @@ namespace FamilyTransfer.Services
                             string man = "не найдено";
                             string art = "не найдено";
 
-                            if (lookup.TryGetValue(posId, out var val))
+                            if (!lookup.TryGetValue(posId, out var variants))
                             {
-                                man = val.Man;
-                                art = val.Art;
+                                missingPosition++;
+                            }
+                            else if (variants.Count == 1)
+                            {
+                                // Одна запись: сохраняем прежний алгоритм.
+                                man = variants[0].Man;
+                                art = variants[0].Art;
+                                matchedSingle++;
+                            }
+                            else
+                            {
+                                // Несколько записей: сравниваем размер, модификацию и давление.
+                                string matchSize = size.Trim();
+                                bool usePipeDiameter = false;
+
+                                // Особый подбор размера для PositionID 208 и 209
+                                if (posId == 208 || posId == 209)
+                                {
+                                    int slashIndex = matchSize.LastIndexOf('/');
+
+                                    if (slashIndex >= 0 && slashIndex < matchSize.Length - 1)
+                                    {
+                                        matchSize = matchSize.Substring(slashIndex + 1).Trim();
+                                    }
+                                }
+
+                                // Трубы: позиция 19 или новый формат ⌀диаметрxтолщина.
+                                else if (posId == 19 ||
+                                    (matchSize.StartsWith("\u2300", StringComparison.Ordinal) &&
+                                     matchSize.IndexOf('x') >= 0))
+                                {
+                                    usePipeDiameter = true;
+                                    matchSize = GetDiameter(matchSize);
+                                }
+
+                                string matchModification = modification.Trim();
+                                string matchPressure = workPressure.Trim();
+
+                                var matches = variants
+                                    .Where(x =>
+                                        (!usePipeDiameter || matchSize.Length > 0) &&
+                                        string.Equals(x.Size, matchSize, StringComparison.Ordinal) &&
+                                        string.Equals(x.Modification, matchModification, StringComparison.Ordinal) &&
+                                        string.Equals(x.WorkPressure, matchPressure, StringComparison.Ordinal))
+                                    .Select(x => (Man: x.Man, Art: x.Art))
+                                    .Distinct()
+                                    .Take(2)
+                                    .ToList();
+
+                                if (matches.Count == 1)
+                                {
+                                    man = matches[0].Man;
+                                    art = matches[0].Art;
+                                    matchedExact++;
+                                }
+                                else if (matches.Count == 0)
+                                {
+                                    missingExact++;
+                                    LogMatchWarning(
+                                        $"Test_ABL: не найдено совпадение по Size, Modification и WorkPressure. " +
+                                        $"RowId = {rowId}, PositionID = {posId}, " +
+                                        $"Size = '{size}', MatchSize = '{matchSize}', Modification = '{modification}', WorkPressure = '{workPressure}'.");
+                                }
+                                else
+                                {
+                                    // Не выбираем произвольно из конфликтующих артикулов.
+                                    ambiguousMatch++;
+                                    LogMatchWarning(
+                                        $"Test_ABL: неоднозначный производитель или артикул. " +
+                                        $"RowId = {rowId}, PositionID = {posId}, " +
+                                        $"Size = '{size}', MatchSize = '{matchSize}', Modification = '{modification}', WorkPressure = '{workPressure}'.");
+                                }
                             }
 
                             // --------------------------------------------
@@ -693,6 +847,41 @@ namespace FamilyTransfer.Services
                                 // 4.4. Замена ключей в position_name
                                 // ----------------------------------------
 
+                                // При Modification = "нет" убираем маркер и два символа перед ним.
+                                if (string.Equals(modification.Trim(), "нет",
+                                        StringComparison.OrdinalIgnoreCase))
+                                {
+                                    const string modificationToken = "$modification$";
+                                    int tokenIndex;
+
+                                    while ((tokenIndex = desc.LastIndexOf(
+                                        modificationToken, StringComparison.Ordinal)) >= 0)
+                                    {
+                                        int startIndex = Math.Max(0, tokenIndex - 2);
+                                        int length = tokenIndex - startIndex + modificationToken.Length;
+                                        desc = desc.Remove(startIndex, length);
+                                    }
+                                }
+
+                                // Для изоляции: первый $size$ — диаметр трубы,
+                                // второй $size$ — толщина изоляции.
+                                if (posId == 208 || posId == 209)
+                                {
+                                    string[] sizeParts = size.Split('/');
+                                    string[] descParts = desc.Split(
+                                        new[] { "$size$" }, StringSplitOptions.None);
+
+                                    if (sizeParts.Length == 2 &&
+                                        !string.IsNullOrWhiteSpace(sizeParts[0]) &&
+                                        !string.IsNullOrWhiteSpace(sizeParts[1]) &&
+                                        descParts.Length == 3)
+                                    {
+                                        desc = descParts[0] + sizeParts[0].Trim() +
+                                               descParts[1] + sizeParts[1].Trim() +
+                                               descParts[2];
+                                    }
+                                }
+
                                 desc = desc
                                     .Replace("$size$", size)
                                     .Replace("$modification$", modification)
@@ -711,40 +900,91 @@ namespace FamilyTransfer.Services
                         }
                     }
 
-                    // ========================================================
-                    // 5. Обновление OV11 исключительно по RowId
-                    // ========================================================
-
-                    const string updateQuery = @"
-            UPDATE testovk.OV11
-            SET pipes_manufacturer   = @man,
-                pipes_article        = @art,
-                position_description = @desc,
-                position_units       = @units
-            WHERE RowId = @rowId;";
-
-                    using (var upd = new MySqlCommand(
-                        updateQuery, conn, transaction))
+                    LogSpecStep($"Чтение OV11 и расчёт {toUpdate.Count} строк");
+                    WriteLog(log, "========== ПОДБОР БРЕНДА И АРТИКУЛА ==========");
+                    WriteLog(log, $"Test_ABL: подобрано по единственной записи: {matchedSingle}");
+                    WriteLog(log, $"Test_ABL: подобрано по Size, Modification и WorkPressure: {matchedExact}");
+                    WriteLog(log, $"Test_ABL: PositionID отсутствует или не найден: {missingPosition}");
+                    WriteLog(log, $"Test_ABL: нет точного совпадения: {missingExact}");
+                    WriteLog(log, $"Test_ABL: неоднозначных совпадений: {ambiguousMatch}");
+                    if (missingExact + ambiguousMatch > loggedMatchWarnings)
                     {
-                        upd.Parameters.Add("@man", MySqlDbType.VarChar);
-                        upd.Parameters.Add("@art", MySqlDbType.VarChar);
-                        upd.Parameters.Add("@desc", MySqlDbType.Text);
-                        upd.Parameters.Add("@units", MySqlDbType.VarChar);
-                        upd.Parameters.Add("@rowId", MySqlDbType.UInt64);
+                        WriteLog(log, $"Test_ABL: дополнительные предупреждения не выведены: " +
+                            $"{missingExact + ambiguousMatch - loggedMatchWarnings}");
+                    }
+                    WriteLog(log, "============================================");
 
-                        foreach (var row in toUpdate)
+                    // ========================================================
+                    // 5. Пакетное обновление OV11 исключительно по RowId
+                    // ========================================================
+
+                    // UPDATE CASE: пакетное обновление без создания таблиц.
+                    var batchTimer = System.Diagnostics.Stopwatch.StartNew();
+                    const int batchSize = 500;
+                    int batchCount = 0;
+
+                    for (int offset = 0; offset < toUpdate.Count; offset += batchSize)
+                    {
+                        int count = Math.Min(batchSize, toUpdate.Count - offset);
+                        var ids = new List<string>(count);
+                        var manCases = new List<string>(count);
+                        var artCases = new List<string>(count);
+                        var descCases = new List<string>(count);
+                        var unitsCases = new List<string>(count);
+
+                        using (var cmd = new MySqlCommand())
                         {
-                            upd.Parameters["@man"].Value = row.Man;
-                            upd.Parameters["@art"].Value = row.Art;
-                            upd.Parameters["@desc"].Value = row.Desc;
-                            upd.Parameters["@units"].Value = row.Units;
-                            upd.Parameters["@rowId"].Value = row.RowId;
+                            cmd.Connection = conn;
+                            cmd.Transaction = transaction;
 
-                            upd.ExecuteNonQuery();
+                            for (int i = 0; i < count; i++)
+                            {
+                                var item = toUpdate[offset + i];
+                                string suffix = i.ToString(CultureInfo.InvariantCulture);
+                                string pId = "@id" + suffix;
+                                string pMan = "@man" + suffix;
+                                string pArt = "@art" + suffix;
+                                string pDesc = "@desc" + suffix;
+                                string pUnits = "@units" + suffix;
+
+                                ids.Add(pId);
+                                manCases.Add("WHEN " + pId + " THEN " + pMan);
+                                artCases.Add("WHEN " + pId + " THEN " + pArt);
+                                descCases.Add("WHEN " + pId + " THEN " + pDesc);
+                                unitsCases.Add("WHEN " + pId + " THEN " + pUnits);
+
+                                cmd.Parameters.Add(pId, MySqlDbType.UInt64).Value = item.RowId;
+                                cmd.Parameters.Add(pMan, MySqlDbType.VarChar).Value = item.Man;
+                                cmd.Parameters.Add(pArt, MySqlDbType.VarChar).Value = item.Art;
+                                cmd.Parameters.Add(pDesc, MySqlDbType.Text).Value = item.Desc;
+                                cmd.Parameters.Add(pUnits, MySqlDbType.VarChar).Value = item.Units;
+                            }
+
+                            cmd.CommandText = "UPDATE testovk.OV11 SET " +
+                                "pipes_manufacturer = CASE RowId " + string.Join(" ", manCases) +
+                                " ELSE pipes_manufacturer END, " +
+                                "pipes_article = CASE RowId " + string.Join(" ", artCases) +
+                                " ELSE pipes_article END, " +
+                                "position_description = CASE RowId " + string.Join(" ", descCases) +
+                                " ELSE position_description END, " +
+                                "position_units = CASE RowId " + string.Join(" ", unitsCases) +
+                                " ELSE position_units END " +
+                                "WHERE RowId IN (" + string.Join(", ", ids) + ");";
+
+                            cmd.ExecuteNonQuery();
                         }
+
+                        batchCount++;
                     }
 
+                    WriteLog(log, $"OV11: UPDATE CASE, строк: {toUpdate.Count}, " +
+                        $"пакетов: {batchCount}, время: {batchTimer.Elapsed.TotalSeconds:F2} сек.");
+
                     transaction.Commit();
+                    batchTimer.Stop();
+
+                    WriteLog(log,
+                        $"OV11: пакетное обновление и Commit: {batchTimer.Elapsed.TotalSeconds:F2} сек.");
 
                     WriteLog(log,
                         $"Обработка OV11 завершена. " +
@@ -766,8 +1006,18 @@ namespace FamilyTransfer.Services
             string templatePath = Path.Combine(DefaultExcelDirectory, "шаблон.xlsx");
             string outputPath = Path.Combine(outputDirectory, modelName + ".xlsx");
 
+            var excelStepTimer = System.Diagnostics.Stopwatch.StartNew();
+
+            void LogExcelStep(string name)
+            {
+                excelStepTimer.Stop();
+                WriteLog(log, $"[PERF XLSX] {name}: {excelStepTimer.Elapsed.TotalSeconds:F3} сек.");
+                excelStepTimer.Restart();
+            }
+
             using (var workbook = new XLWorkbook(templatePath))
             {
+                LogExcelStep("Открытие шаблона XLWorkbook");
 
                 var ws = workbook.Worksheet("Оригинал");
 
@@ -883,6 +1133,7 @@ namespace FamilyTransfer.Services
 
                 WriteLog(log,
                     $"Загружено кодов систем: {systemLookup.Count}");
+                LogExcelStep("Чтение групп систем");
 
                 // ============================================================
                 // 2. Справочник категорий по PositionID
@@ -967,6 +1218,7 @@ namespace FamilyTransfer.Services
                 WriteLog(log,
                     $"Загружено PositionID для категорий: " +
                     $"{categoryLookup.Count}");
+                LogExcelStep("Чтение категорий");
 
                 // ============================================================
                 // 2.1. Определение собственной категории элемента
@@ -1069,6 +1321,7 @@ namespace FamilyTransfer.Services
                 WriteLog(log,
                     $"Загружено ключей родительских элементов: " +
                     $"{parentLookup.Count}");
+                LogExcelStep("Чтение родительских элементов");
 
                 // ============================================================
                 // 2.3. Справочник настроек экспорта позиций
@@ -1115,6 +1368,7 @@ namespace FamilyTransfer.Services
                 WriteLog(log,
                     $"Загружено настроек позиций: " +
                     $"{positionSettings.Count}");
+                LogExcelStep("Чтение настроек позиций");
 
                 // ============================================================
                 // 2.4. Проверка необходимости экспорта элемента
@@ -1292,6 +1546,7 @@ namespace FamilyTransfer.Services
                 WriteLog(log,
                     $"Исключено родительских элементов: " +
                     $"{excludedParentsCount}");
+                LogExcelStep("Чтение и фильтрация элементов OV11");
 
                 // ============================================================
                 // 3.1. Определение итоговой категории элемента
@@ -1372,35 +1627,16 @@ namespace FamilyTransfer.Services
                 //
                 // Условия соответствия:
                 // 1. Одинаковый SystemName.
-                // 2. Одинаковые первые две цифры Size.
+                // 2. Одинаковое первое число Size (диаметр).
                 //
                 // PositionID = 217 не записывается в Excel.
                 // ============================================================
 
                 // ------------------------------------------------------------
                 // 3.2.1. Получение диаметра из Size
-                //
-                // 16x2.2 -> 16
-                // 20x2.8 -> 20
-                // 25x3.5 -> 25
-                // 32x4.4 -> 32
-                // 16     -> 16
+                // Используем общий метод GetDiameter:
+                // ⌀20x2.8 -> 20; ⌀108x3.8 -> 108; 20 -> 20.
                 // ------------------------------------------------------------
-
-                string GetDiameter(string size)
-                {
-                    size = size.Trim();
-
-                    if (size.Length < 2)
-                        return "";
-
-                    string diameter = size.Substring(0, 2);
-
-                    if (!diameter.All(c => c >= '0' && c <= '9'))
-                        return "";
-
-                    return diameter;
-                }
 
                 // Формируем ключ сопоставления трубы и изгиба
 
@@ -1651,6 +1887,8 @@ namespace FamilyTransfer.Services
                     })
                     .ToList();
 
+                LogExcelStep("Перенос изгибов и классификация элементов");
+
                 // ============================================================
                 // 5. Вспомогательный метод записи заголовков
                 //
@@ -1692,7 +1930,7 @@ namespace FamilyTransfer.Services
                             // Подгруппа системы
 
                             cell.Style.Font.FontSize = 11;
-                            cell.Style.Font.Italic = true;
+                            cell.Style.Font.Italic = false;
                             cell.Style.Alignment.Indent = 1;
 
                             break;
@@ -1895,6 +2133,8 @@ namespace FamilyTransfer.Services
                 // 8. Запись трёх уровней заголовков
                 // ============================================================
 
+                LogExcelStep("Подготовка группировки");
+
                 int mainGroupNumber = 1;
 
                 foreach (var mainGroup in mainGroups)
@@ -2059,7 +2299,31 @@ namespace FamilyTransfer.Services
                 // 11. Сохранение файла Excel
                 // ============================================================
 
+                LogExcelStep($"Группировка, сортировка, запись и стили {row - 2} строк");
+
+                // Настройка переноса текста и высоты строк
+                for (int i = 2; i < row; i++)
+                {
+                    var descriptionCell = ws.Cell(i, 2);
+
+                    // Автоматический перенос текста
+                    descriptionCell.Style.Alignment.WrapText = true;
+
+                    // Отключаем уменьшение размера шрифта
+                    descriptionCell.Style.Alignment.ShrinkToFit = false;
+
+                    // Вертикальное выравнивание по центру
+                    ws.Range(i, 2, i, 7).Style.Alignment.Vertical =
+                        XLAlignmentVerticalValues.Center;
+
+                    // Сбрасываем фиксированную высоту строки
+                    ws.Row(i).ClearHeight();
+                }
+
+                LogExcelStep("Настройка переноса текста и высоты строк");
+
                 workbook.SaveAs(outputPath);
+                LogExcelStep("Сохранение workbook.SaveAs");
 
                 // ============================================================
                 // 12. Итоговая статистика экспорта

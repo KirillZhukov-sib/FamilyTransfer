@@ -784,8 +784,7 @@ namespace FamilyTransfer.ViewModels
             LogMessage($"BlockShortCode для Excel: {blockShortCode}");
             LogMessage($"BlockInternalGuid для Excel: {blockInternalGuid}");
 
-            return Solver.ExportSpecification(
-                blockShortCode, blockInternalGuid, LogMessage, cancellationToken, outputDirectory);
+            return Solver.ExportSpecification(blockShortCode, blockInternalGuid, LogMessage, cancellationToken, outputDirectory);
         }
 
         private void StopExport()

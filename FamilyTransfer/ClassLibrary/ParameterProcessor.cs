@@ -59,6 +59,7 @@ namespace RevitToMySQL
                     typeCaches[elementDoc] = typeCache;
                 }
 
+
                 //создание кэша параметров и кэша типов
                 var instanceCache = new ParameterCache(e);//кэш экземпляра
                 var typeCacheForElement = typeCache.Get(e);//кэш типа конкретного экземпляра
@@ -74,9 +75,13 @@ namespace RevitToMySQL
                 string workPressure = GetWorkPressure(e, resolver);
                 string ductEI = GetDuctEI(resolver);
                 string systemName = GetSystemName(e, resolver);
-                //string size = GetElementSize(e, resolver);
-                string size = GetElementSize(e);
-                //string size = "0";
+
+                //string size = GetElementSize(e, resolver); вернуть вариант с резолвером
+
+                //решение по размеру с костылем для pos 73 \|/
+                string size = GetElementSize(e, posId);
+                //string size = GetElementSize(e);
+                
                 string amount = GetElementAmount(e, resolver);
                 //string Level = DensityAnalyzer.GetOverallBoundingBox(e);
                 var sectionInfo = sectionCache.GetSectionAndPartForElement(e);
@@ -222,22 +227,26 @@ namespace RevitToMySQL
         private static string GetModification(ParameterResolver resolver)
         {
             string value = resolver.GetString(ParametersInfo.Modification);
-            return !string.IsNullOrEmpty(value) ? value : "-";
-        }
+            if (string.IsNullOrEmpty(value))
+                return "-";            
+            if (value.Length >= 2 && value.StartsWith("[") && value.EndsWith("]"))
+            {
+                value = value.Substring(1, value.Length - 2);
+            }
+            return value;
+
+            //    string value = resolver.GetString(ParametersInfo.Modification);
+            //    return !string.IsNullOrEmpty(value) ? value : "-";
+
+        }       
         private static string GetWorkPressure(Element element, ParameterResolver resolver)
         {
+            //обработка изоляции трубопроводов с учетом указания "нет" в давлении
             if (element is PipeInsulation)
             {
-                Parameter pipesizeParam = element.get_Parameter(BuiltInParameter.RBS_PIPE_CALCULATED_SIZE);
-
-                string pipesize = pipesizeParam != null && pipesizeParam.StorageType == StorageType.String
-                                  && !string.IsNullOrEmpty(pipesizeParam.AsString())
-                                      ? pipesizeParam.AsString()
-                                      : "-";
-
-                return pipesize;
-            }               
-
+                string value1 = resolver.GetString(ParametersInfo.WorkPressureNominal);
+                return !string.IsNullOrEmpty(value1) ? value1 : "нет";
+            }
             string value = resolver.GetString(ParametersInfo.WorkPressureNominal);
             return !string.IsNullOrEmpty(value) ? value : "-";
         }
@@ -269,35 +278,83 @@ namespace RevitToMySQL
             return "-";
         }
         //временное решение по вычислению размеров
-        private static string GetElementSize(Element e)
+        private static string GetElementSize(Element e, int posId)
         {
             if (e == null) return "-";
-
             try
             {
-
                 if (e is Pipe)
                 {
-                    double outerDiam = e.LookupParameter(ParametersInfo.OuterDiameter)?.AsDouble() is double outerInFeet
-                        ? UnitUtils.ConvertFromInternalUnits(outerInFeet, DisplayUnitType.DUT_MILLIMETERS)
-                        : double.NaN;
+                    // Получаем параметры наружного и внутреннего диаметров
+                    Parameter outerParam = e.LookupParameter(ParametersInfo.OuterDiameter);
+                    Parameter innerParam = e.LookupParameter(ParametersInfo.InnerDiameter);
 
-                    double innerDiam = e.LookupParameter(ParametersInfo.InnerDiameter)?.AsDouble() is double innerInFeet
-                        ? UnitUtils.ConvertFromInternalUnits(innerInFeet, DisplayUnitType.DUT_MILLIMETERS)
-                        : double.NaN;
+                    // Проверяем наличие параметров, их тип и наличие значений
+                    if (outerParam == null ||
+                        innerParam == null ||
+                        outerParam.StorageType != StorageType.Double ||
+                        innerParam.StorageType != StorageType.Double ||
+                        !outerParam.HasValue ||
+                        !innerParam.HasValue)
+                    {
+                        return "-";
+                    }
 
-                    var size = e.get_Parameter(BuiltInParameter.RBS_CALCULATED_SIZE)?.AsString() ?? "-";
+                    // Переводим диаметры из футов в миллиметры
+                    double outerDiam = UnitUtils.ConvertFromInternalUnits(
+                        outerParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
 
+                    double innerDiam = UnitUtils.ConvertFromInternalUnits(
+                        innerParam.AsDouble(), DisplayUnitType.DUT_MILLIMETERS);
+
+                    // Проверяем корректность диаметров
+                    if (double.IsNaN(outerDiam) ||
+                        double.IsNaN(innerDiam) ||
+                        double.IsInfinity(outerDiam) ||
+                        double.IsInfinity(innerDiam) ||
+                        innerDiam <= 0 ||
+                        outerDiam <= innerDiam)
+                    {
+                        return "-";
+                    }
+
+                    // Рассчитываем толщину стенки
                     double wallThickness = (outerDiam - innerDiam) / 2;
-                    //if (outerDiam > 60)
-                    //{
-                    //    return $"{outerDiam}x{wallThickness}";
 
-                    //}
-                    /* else*/
-                    return $"{size}x{wallThickness}";
+                    // Округляем значения до двух знаков после запятой
+                    outerDiam = Math.Round(outerDiam, 2);
+                    wallThickness = Math.Round(wallThickness, 2);
+
+                    if (wallThickness <= 0)
+                        return "-";
+
+                    // Если наружный диаметр больше 60 мм
+                    if (outerDiam > 60)
+                    {
+                        return FormattableString.Invariant(
+                            $"\u2300{outerDiam:0.##}x{wallThickness:0.##}");
+                    }
+
+                    // Получаем расчётный размер трубы
+                    Parameter sizeParam = e.get_Parameter(
+                        BuiltInParameter.RBS_CALCULATED_SIZE);
+
+                    if (sizeParam == null ||
+                        sizeParam.StorageType != StorageType.String ||
+                        !sizeParam.HasValue)
+                    {
+                        return "-";
+                    }
+
+                    string size = sizeParam.AsString();
+
+                    if (string.IsNullOrWhiteSpace(size))
+                        return "-";
+
+                    // Если наружный диаметр меньше или равен 60 мм
+                    return FormattableString.Invariant(
+                        $"\u2300{size.Trim()}x{wallThickness:0.##}");
                 }
-
                 if (e is Duct)
                 {
                     //круглые
@@ -319,7 +376,6 @@ namespace RevitToMySQL
                     }
                     return "-";
                 }
-
                 if (e.Category.Id.IntegerValue == (int)BuiltInCategory.OST_DuctAccessory)
                 {
                     Parameter widthParam = e.LookupParameter("MEP_Ширина 1");
@@ -388,27 +444,35 @@ namespace RevitToMySQL
                 }
                 if (e.Category.Id.IntegerValue == (int)BuiltInCategory.OST_PipeAccessory)
                 {
-                    double diam = e.LookupParameter("MEP_Диаметр 1")?.AsDouble() is double diamInFeet
+                    //костыльное решения для posID 73
+                    if (posId == 73)
+                    {
+                        double diam3 = e.LookupParameter(ParametersInfo.Diameter3)?.AsDouble() is double diamInFeet3
+                        ? UnitUtils.ConvertFromInternalUnits(diamInFeet3, DisplayUnitType.DUT_MILLIMETERS)
+                        : double.NaN;
+                        if (!double.IsNaN(diam3))
+                        {
+                            return $"{diam3:F0}";
+                        }
+                    }
+                    double diam = e.LookupParameter(ParametersInfo.Diameter1)?.AsDouble() is double diamInFeet
                         ? UnitUtils.ConvertFromInternalUnits(diamInFeet, DisplayUnitType.DUT_MILLIMETERS)
                         : double.NaN;
-
                     if (!double.IsNaN(diam))
                     {
                         return $"{diam:F0}";
                     }
 
+                    //рассмотреть код ниже, при ненадобности - удалить 
                     double pipeSize = e.get_Parameter(BuiltInParameter.RBS_PIPE_SIZE_MAXIMUM)?.AsDouble() is double sizeInFeet
                         ? UnitUtils.ConvertFromInternalUnits(sizeInFeet, DisplayUnitType.DUT_MILLIMETERS)
                         : double.NaN;
-
                     if (!double.IsNaN(pipeSize))
                     {
                         return $"{pipeSize:F0}";
                     }
-
                     return "-";
                 }
-
                 if (e.Category.Id.IntegerValue == (int)BuiltInCategory.OST_PipeFitting)
                 {
                     double maxSize = e.LookupParameter("Максимальный диаметр")?.AsDouble() is double maxInFeet
@@ -448,21 +512,27 @@ namespace RevitToMySQL
 
                     return "-";
                 }
-
                 if (e is FamilyInstance)
                 {
                     //Parameter param = e.get_Parameter(BuiltInParameter.RBS_CALCULATED_SIZE);
-                    Parameter param = e.LookupParameter("MEP_Диаметр 1");
+                    Parameter param = e.LookupParameter(ParametersInfo.Diameter1);
                     return param?.AsString() ?? "-";
                 }
-
                 if (e is PipeInsulation)
                 {
+                    //определение размера трубы на котором изоляция
+                    Parameter pipesizeParam = e.get_Parameter(BuiltInParameter.RBS_PIPE_CALCULATED_SIZE);
+                    string pipesize = pipesizeParam != null && pipesizeParam.StorageType == StorageType.String
+                                      && !string.IsNullOrEmpty(pipesizeParam.AsString())
+                                          ? pipesizeParam.AsString()
+                                          : "-";
+
+                    //определение толшины изоляции
                     double thicknessInMm = e.get_Parameter(BuiltInParameter.RBS_INSULATION_THICKNESS_FOR_PIPE)?.AsDouble() is double thickness
                         ? UnitUtils.ConvertFromInternalUnits(thickness, DisplayUnitType.DUT_MILLIMETERS)
                         : double.NaN;
 
-                    return !double.IsNaN(thicknessInMm) ? $"{thicknessInMm}" : "-";
+                    return !double.IsNaN(thicknessInMm) ? $"{pipesize}/{thicknessInMm}" : "-";
                 }
                 if (e is DuctInsulation)
                 {

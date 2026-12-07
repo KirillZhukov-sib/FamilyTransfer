@@ -46,7 +46,6 @@ namespace RevitToMySQL
 
             var uniqueKeys = new HashSet<string>(
                 StringComparer.Ordinal);
-
             try
             {
                 foreach (Element element in familyList)
@@ -128,28 +127,18 @@ namespace RevitToMySQL
 
                         string orderSub = sub.EquipOrder;
 
-                        string order = MakeOrder(parentInfo.Order, orderSub);
-
-                        int equipmentId = CreateEquipmentId(
-                                parentId: element.Id.IntegerValue,
-                                parentWipCode: wipCode,
-                                ucode: sub.Ucode,
-                                modification: sub.Modification,
-                                equipOrder: sub.EquipOrder,
-                                index: equipmentIndex);
+                        string order = MakeOrder(parentInfo.Order, orderSub);                       
 
                         var equipItem = new FamilyInfo
                         {
                             FamilyName = "комплектация",
                             Ucode = sub.Ucode ?? "",
-                            PositionID = dbCache.GetPositionId(sub.Ucode),
-                            
+                            PositionID = dbCache.GetPositionId(sub.Ucode),                            
                             Modification = sub.Modification ?? "",
                             WorkPressure = sub.WorkPressure ?? "",
                             Size = GetFinalSize(sub.Size, familySize),
                             Amount = sub.Amount ?? "-",
                             SystemName = systemName,
-                            //ID = equipmentId,
                             ID = parentInfo.ID,
                             Section = section,
                             Part = part,
@@ -208,41 +197,7 @@ namespace RevitToMySQL
             }
 
             return result;
-        }
-
-        private static int CreateEquipmentId(
-            int parentId,
-            string parentWipCode,
-            string ucode,
-            string modification,
-            string equipOrder,
-            int index)
-        {
-            string source =
-                $"{parentId}|" +
-                $"{parentWipCode ?? ""}|" +
-                $"{ucode ?? ""}|" +
-                $"{modification ?? ""}|" +
-                $"{equipOrder ?? ""}|" +
-                $"{index}";
-
-            using (SHA256 sha256 = SHA256.Create())
-            {
-                byte[] bytes = Encoding.UTF8.GetBytes(source);
-                byte[] hash = sha256.ComputeHash(bytes);
-                int hashValue = BitConverter.ToInt32(hash, 0);
-                if (hashValue == int.MinValue)
-                {
-                    hashValue = int.MaxValue;
-                }
-                int equipmentId = -Math.Abs(hashValue);
-                if (equipmentId == 0)
-                {
-                    equipmentId = -1;
-                }
-                return equipmentId;
-            }
-        }
+        }        
         private static bool ShouldInclude(Element element, Element familyType, SubEquipment sub, Action<string> log = null)
         {
             if (sub == null)
@@ -556,11 +511,20 @@ namespace RevitToMySQL
             {
                 return CleanSize(familySize);
             }
+
             equipmentSize = equipmentSize.Trim();
+
+            // Если размер не предусмотрен, сохраняем "нет"
+            if (equipmentSize.Equals("нет", StringComparison.OrdinalIgnoreCase))
+            {
+                return "нет";
+            }
+
             if (equipmentSize.Equals("asparent", StringComparison.OrdinalIgnoreCase))
             {
                 return CleanSize(familySize);
             }
+
             if (equipmentSize == "{SIZE}" ||
                 equipmentSize == "[SIZE]" ||
                 equipmentSize == "$SIZE$" ||
@@ -568,14 +532,18 @@ namespace RevitToMySQL
             {
                 return CleanSize(familySize);
             }
+
             if (equipmentSize == "-")
             {
                 return "-";
             }
+
             string result = equipmentSize;
+
             result = result.Replace("{SIZE}", familySize ?? "-");
             result = result.Replace("[SIZE]", familySize ?? "-");
             result = result.Replace("$SIZE$", familySize ?? "-");
+
             return CleanSize(result);
         }
         private static string CleanSize(string value)
