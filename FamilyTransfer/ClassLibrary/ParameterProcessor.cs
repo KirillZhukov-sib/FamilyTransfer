@@ -28,6 +28,7 @@ namespace RevitToMySQL
             BlockResolver blockResolver,
             string blockShortCode)
         {
+
             if (elements == null || !elements.Any())
                 return new List<FamilyInfo>();
 
